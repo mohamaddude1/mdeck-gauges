@@ -36,6 +36,16 @@ from iDrive car data. Session peaks are hidden by default and can be
 shown from OPTIONS. Stale readings (older than 3 s, or a failed
 diagnostic read) expire to `--` instead of freezing.
 
+## Screenshots
+
+Simulator renders (1440x540):
+
+| ![Engine gauges](screenshots/gauges-sim-page1.png) | ![Oil pressure, single sensor](screenshots/gauges-oilpress-single-sensor.png) |
+|---|---|
+| *Page 1 — boost, oil temp and coolant* | *Oil pressure — single sensor on DME1* |
+| ![Fuelling gauges](screenshots/gauges-sim-page3.png) | ![Settings](screenshots/gauges-settings.png) |
+| *Page 3 — lambda, rail pressure and voltage* | *OPTIONS — peaks, units and DME mode* |
+
 ## Read-only, and scaling is unproven
 
 This app only reads. The signed policy in `release/package.args`
