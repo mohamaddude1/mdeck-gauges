@@ -16,7 +16,7 @@ int main(int argc,char**argv){ const char*out=argc>1?argv[1]:"."; char p[512];
   Settings set; MenuState m; menu_open(m);
   render_settings(fb,s,set,m,0);
   snprintf(p,sizeof p,"%s/gauges-settings.ppm",out); write_ppm(p);
-  m.sel=1; menu_push(m,set);
+  m.sel=2; menu_push(m,set);
   render_settings(fb,s,set,m,0);
   snprintf(p,sizeof p,"%s/gauges-settings-edit.ppm",out); write_ppm(p);
   { State stale=s;  // readings older than the freshness window -> --
@@ -41,7 +41,7 @@ int main(int argc,char**argv){ const char*out=argc>1?argv[1]:"."; char p[512];
   // Touch press feedback: finger down on OPTIONS, then a settings row.
   render_gauges(fb,s,0,0,Settings(),pk,kOptionsBtn.x+80,kOptionsBtn.y+17);
   snprintf(p,sizeof p,"%s/gauges-touch.ppm",out); write_ppm(p);
-  m=MenuState(); menu_open(m); m.sel=1;
+  m=MenuState(); menu_open(m); m.sel=2;
   { Rect r=menu_row_rect(1); m.press_x=r.x+r.w-60; m.press_y=r.y+20; }
   render_settings(fb,s,set,m,0);
   snprintf(p,sizeof p,"%s/gauges-touch-settings.ppm",out); write_ppm(p);
@@ -66,4 +66,13 @@ int main(int argc,char**argv){ const char*out=argc>1?argv[1]:"."; char p[512];
     menu_push(cm,cs);  // confirm: fires, toast shows
     render_settings(fb,s,cs,cm,0);
     snprintf(p,sizeof p,"%s/gauges-settings-toast.ppm",out); write_ppm(p); }
+  // Single-DME auto layout: DME2 proven absent -> one big dial each.
+  { State single=s; single.dme_presence[1]=kDmeAbsent;
+    render_gauges(fb,single,0,0,Settings(),pk);
+    snprintf(p,sizeof p,"%s/gauges-single-dme.ppm",out); write_ppm(p);
+    render_gauges(fb,single,2,0,Settings(),pk);
+    snprintf(p,sizeof p,"%s/gauges-single-dme-fuelling.ppm",out); write_ppm(p);
+    Settings sm; MenuState mm; menu_open(mm); mm.sel=1;
+    render_settings(fb,single,sm,mm,0);
+    snprintf(p,sizeof p,"%s/gauges-settings-dme.ppm",out); write_ppm(p); }
   return 0; }

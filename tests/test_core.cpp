@@ -109,7 +109,7 @@ int main(){
     Settings want; want.pressure_bar=true; want.temp_f=true;
     want.start_page=2; want.speed_mph=true; want.custom[0]=6;
     want.custom[1]=3; want.custom[2]=8; want.delta_pct=12;
-    want.warn_margin=-1; want.show_peaks=true;
+    want.warn_margin=-1; want.show_peaks=true; want.dme_mode=kDmeSingle;
     char buf[256]; settings_serialize(want,buf,sizeof buf);
     Settings got; CK(settings_parse(buf,&got)&&got==want);
     Settings keep; CK(!settings_parse("garbage\n", &keep)&&keep==Settings());
@@ -133,10 +133,10 @@ int main(){
     CK(menu_push(m,s)==kMenuSaved&&units_imperial(s));  // push saves
     CK(menu_back(m,s)==kMenuClosed&&!m.open);
     // Delta alert cycles off/sensitive/normal/track; warnings edit.
-    menu_open(m); m.sel=1; menu_push(m,s);
+    menu_open(m); m.sel=2; menu_push(m,s);
     menu_scroll(m,s,1); CK(s.delta_pct==16); menu_scroll(m,s,1);
     CK(s.delta_pct==0); menu_push(m,s);
-    m.sel=2; menu_push(m,s); menu_scroll(m,s,-1); menu_push(m,s);
+    m.sel=3; menu_push(m,s); menu_scroll(m,s,-1); menu_push(m,s);
     CK(s.warn_margin==-1);
     // Reset row: first push arms only, second restores defaults.
     m.sel=kMenuRows-1;
@@ -155,7 +155,7 @@ int main(){
     menu_scroll(m,s,3); CK(units_imperial(s));
     menu_scroll(m,s,-2); CK(units_canada(s));     // left: imperial -> canada
     menu_push(m,s);
-    s.delta_pct=5; m.sel=1; menu_push(m,s); menu_scroll(m,s,1); menu_push(m,s);
+    s.delta_pct=5; m.sel=2; menu_push(m,s); menu_scroll(m,s,1); menu_push(m,s);
     CK(s.delta_pct==16);                           // normal -> track
     Settings keep; keep.pressure_bar=true;
     CK(!settings_parse("pressure=garbage\ntemp=x\nstart_page=abc\n",&keep));
@@ -163,12 +163,14 @@ int main(){
     // Touch menu: tap row halves apply+persist immediately, reset
     // needs a confirming second tap, off-row tap closes keeping edit.
     Settings ts; MenuState tm; menu_open(tm);
-    CK(menu_touch_tap(tm,ts,1100,72+2*64+20)==kMenuSaved&&tm.sel==2&&ts.warn_margin==1);
-    CK(menu_touch_tap(tm,ts,300,72+2*64+20)==kMenuSaved&&ts.warn_margin==0);
+    { Rect wr=menu_row_rect(3);
+      CK(menu_touch_tap(tm,ts,1100,wr.y+20)==kMenuSaved&&tm.sel==3&&ts.warn_margin==1);
+      CK(menu_touch_tap(tm,ts,300,wr.y+20)==kMenuSaved&&ts.warn_margin==0); }
     CK(menu_touch_tap(tm,ts,1100,90)==kMenuSaved&&units_imperial(ts));
-    tm.sel=0; CK(menu_touch_tap(tm,ts,720,72+5*64+20)==kMenuNone&&tm.sel==5);
-    CK(units_imperial(ts));  // first reset tap only selects
-    CK(menu_touch_tap(tm,ts,720,72+5*64+20)==kMenuReset&&ts==Settings());
+    { Rect dr=menu_row_rect(kMenuRows-1);
+      tm.sel=0; CK(menu_touch_tap(tm,ts,720,dr.y+20)==kMenuNone&&tm.sel==kMenuRows-1);
+      CK(units_imperial(ts));  // first reset tap only selects
+      CK(menu_touch_tap(tm,ts,720,dr.y+20)==kMenuReset&&ts==Settings()); }
     tm.sel=0; menu_push(tm,ts); menu_scroll(tm,ts,1);  // live edit preview
     CK(menu_touch_tap(tm,ts,100,300)==kMenuClosed&&!tm.open&&units_imperial(ts));
     menu_open(tm); CK(menu_touch_tap(tm,ts,100,510)==kMenuClosed&&!tm.open);  // BACK button
@@ -178,7 +180,8 @@ int main(){
     CK(menu_touch_swipe(tm,ts,720,300,0,100)==kMenuNone&&tm.sel==0);
     ts=Settings(); CK(menu_touch_swipe(tm,ts,720,90,100,0)==kMenuSaved&&units_imperial(ts));
     CK(menu_touch_swipe(tm,ts,720,90,-100,0)==kMenuSaved&&units_canada(ts));
-    CK(menu_touch_swipe(tm,ts,720,72+5*64+20,200,0)==kMenuNone);  // no reset swipe
+    { Rect dr=menu_row_rect(kMenuRows-1);
+      CK(menu_touch_swipe(tm,ts,720,dr.y+20,200,0)==kMenuNone); }  // no reset swipe
     // Gesture classifier: tap on Up, Cancel discards, drag neither.
     TouchTracker tt; Gesture g;
     g=tt.feed(kTouchDown,100,100); CK(g.kind==kGestureNone);
@@ -195,8 +198,10 @@ int main(){
     CK(rect_hit(kOptionsHit,1300,515)&&!rect_hit(kOptionsHit,1100,515));
     CK(page_dot_at(page_dot_cx(2,3),520,3)==2);
     CK(page_dot_at(720,270,3)==-1);
-    CK(menu_row_at(720,72)==0&&menu_row_at(720,72+5*64)==5);
-    CK(menu_row_at(720,72+60)==0);  // gap belongs to row above (pitch)
+    CK(menu_row_at(720,kMenuY0)==0&&
+       menu_row_at(720,menu_row_rect(kMenuRows-1).y)==kMenuRows-1);
+    CK(menu_row_at(720,kMenuY0+kMenuRowH+2)==0);  // gap belongs to row above
+    CK(menu_row_rect(kMenuRows-1).y+kMenuRowH<494);  // rows clear BACK/footer
     CK(menu_row_at(100,60)==-1);
     // Stale readings render as --, identical to a dead state.
     static FB fa,fb2; State stale=sim_gauges();
@@ -234,7 +239,7 @@ int main(){
     CK(!settings_apply_live_pair(s,"custom1","gear")&&s==before);
     CK(!settings_apply_live_pair(s,NULL,"bar")&&s==before);
     CK(!settings_apply_live_pair(s,"pressure",NULL)&&s==before);
-    CK(kLiveKeyCount==4);
+    CK(kLiveKeyCount==5);
     CK(settings_apply_live_pair(s,"units","metric")&&units_metric(s));
     CK(settings_apply_live_pair(s,"units","canada")&&units_canada(s));
     CK(settings_apply_live_pair(s,"delta_alert","track")&&s.delta_pct==16);
@@ -287,7 +292,7 @@ int main(){
     render_gauges(fo,sim,0,0,on,spk);
     CK(memcmp(fo.px,fn.px,sizeof fo.px)!=0);  // on: PK + tick drawn
     // SHOW PEAKS menu row is direction-set like the unit rows.
-    Settings ps; MenuState pm; menu_open(pm); pm.sel=3; menu_push(pm,ps);
+    Settings ps; MenuState pm; menu_open(pm); pm.sel=4; menu_push(pm,ps);
     menu_scroll(pm,ps,2); CK(ps.show_peaks);
     menu_scroll(pm,ps,-1); CK(!ps.show_peaks); }
   { // Dashboard geometry: big tight twin dials, inside their column.
@@ -386,4 +391,49 @@ int main(){
     CK(tm2.confirm_row==kMenuRows-1&&tm2.toast==0);
     CK(menu_touch_tap(tm2,ts2,720,90)==kMenuSaved);  // other row
     CK(tm2.confirm_row==-1); }
+  { // Single/twin-DME auto compatibility.
+    DmeDetector det;
+    // Both silent (gateway dead): never declares absent.
+    for(int i=0;i<10;i++){ det.feed(0,-1,false); det.feed(1,-1,false); }
+    CK(det.presence[0]==kDmeUnknown&&det.presence[1]==kDmeUnknown);
+    // DME1 answers, DME2 misses: absent only at the threshold.
+    for(int i=0;i<kDmeAbsentMisses-1;i++){
+      det.feed(0,1,false); det.feed(1,-1,true); }
+    CK(det.presence[0]==kDmePresent&&det.presence[1]==kDmeUnknown);
+    det.feed(0,1,false); CK(det.feed(1,-1,true));
+    CK(det.presence[1]==kDmeAbsent);
+    // Inconclusive (busy) neither counts nor resets.
+    DmeDetector d2; d2.feed(0,1,false);
+    for(int i=0;i<10;i++) d2.feed(1,0,true);
+    CK(d2.presence[1]==kDmeUnknown);
+    // DME2 answering again restores present immediately.
+    CK(det.feed(1,1,true)&&det.presence[1]==kDmePresent&&det.miss[1]==0);
+    // Layout: auto single only on proven one-absent/one-present.
+    State st; int bank=-1;
+    CK(!single_dme_layout(kDmeAuto,st,&bank));  // unknown -> twin
+    st.dme_presence[0]=kDmePresent; st.dme_presence[1]=kDmeAbsent;
+    CK(single_dme_layout(kDmeAuto,st,&bank)&&bank==0);
+    CK(!single_dme_layout(kDmeTwin,st,&bank));   // forced twin wins
+    st.dme_presence[0]=kDmeAbsent; st.dme_presence[1]=kDmePresent;
+    CK(single_dme_layout(kDmeAuto,st,&bank)&&bank==1);
+    st.dme_presence[0]=st.dme_presence[1]=kDmePresent;
+    CK(!single_dme_layout(kDmeAuto,st,&bank));
+    CK(single_dme_layout(kDmeSingle,st,&bank)&&bank==0);  // forced
+    // Settings: default auto, menu row direction-set clamped, live pair.
+    Settings s; CK(s.dme_mode==kDmeAuto);
+    MenuState m; menu_open(m); m.sel=1; menu_push(m,s);
+    menu_scroll(m,s,1); CK(s.dme_mode==kDmeTwin);
+    menu_scroll(m,s,5); CK(s.dme_mode==kDmeSingle);  // clamped, no wrap
+    menu_scroll(m,s,-9); CK(s.dme_mode==kDmeTwin);  // one step per event
+    menu_scroll(m,s,-1); CK(s.dme_mode==kDmeAuto);
+    CK(menu_back(m,s)==kMenuNone&&s.dme_mode==kDmeAuto);
+    char v[40]; menu_value_text(1,s,v,sizeof v); CK(!strcmp(v,"AUTO"));
+    CK(settings_apply_live_pair(s,"dme_mode","single")&&s.dme_mode==kDmeSingle);
+    CK(!settings_apply_live_pair(s,"dme_mode","triple")&&s.dme_mode==kDmeSingle);
+    // Single render differs from twin and from dead-bank twin.
+    static FB ft,fs; State sim=sim_gauges(); Peaks spk=sim_peaks(sim);
+    render_gauges(ft,sim,0,0,Settings(),spk);
+    sim.dme_presence[1]=kDmeAbsent;
+    render_gauges(fs,sim,0,0,Settings(),spk);
+    CK(memcmp(ft.px,fs.px,sizeof ft.px)!=0); }
   printf("%d/%d passed\n",total-fails,total); return fails?1:0; }

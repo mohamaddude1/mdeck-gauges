@@ -16,7 +16,7 @@
 #include <string.h>
 #include <unistd.h>
 using namespace mdeck;
-static const char* kVersion="0.8.5";
+static const char* kVersion="0.8.6";
 static State g_state; static pthread_mutex_t g_mu=PTHREAD_MUTEX_INITIALIZER;
 static volatile bool g_run=true; static int g_page=0;
 static Settings g_set; static MenuState g_menu; static Peaks g_peaks;
@@ -166,6 +166,14 @@ static void put(int bank,int ci,Reading r){ pthread_mutex_lock(&g_mu);
 static bool rd(nbt::app::Diag&d,uint8_t ecu,uint16_t did,uint8_t*buf,size_t*n){
   uint8_t nrc=0; *n=0;
   return d.read(ecu,did,buf,64,n,&nrc)==nbt::app::Diag::kOk && *n>0; }
+// Presence probe: kOk (even an NRC, size 0) proves the ECU answered;
+// timeout/no-route is a miss; anything else is inconclusive.
+static int probe(nbt::app::Diag&d,uint8_t ecu,uint8_t*buf,size_t*n){
+  uint8_t nrc=0; *n=0;
+  nbt::app::Diag::Status st=d.read(ecu,0x4000,buf,64,n,&nrc);
+  if(st==nbt::app::Diag::kOk) return 1;
+  if(st==nbt::app::Diag::kTimeout||st==nbt::app::Diag::kNoRoute) return -1;
+  return 0; }
 static void poll_car_data(nbt::app::CarData&car,uint64_t t){
   // Names declared --bridge-cds (release/package.args), nf-gauges route.
   // Raw JSON logged on change: speed unit is unconfirmed (shown km/h)
@@ -200,23 +208,51 @@ static void* poll_thread(void*){
   nbt::app::log_info("mdeck-gauges diag %s car-data %s",
     diag_ok?"ready":"unavailable",car_ok?"ready":"unavailable");
   uint8_t buf[64],buf2[64]; size_t n=0,n2=0; uint64_t last_cd=0;
+  DmeDetector det; uint64_t last_probe[2]={0,0};
   while(g_run){ uint64_t t=nbt::app::monotonic_ms();
-    if(diag_ok) for(int b=0;b<2;b++){ uint8_t ecu=bank_ecu(b);
-      // Twin-DME diag RPM primary; failed/NRC invalidates that bank so
-      // car-data RPM fallback can take over (never averaged).
-      if(rd(diag,ecu,0x4000,buf,&n)) put(b,-1,dec_rpm_4000(buf,n,t));
-      else { Reading inv; inv.at_ms=t; put(b,-1,inv); }
-      bool okA=rd(diag,ecu,0x4205,buf,&n); bool okB=rd(diag,ecu,0x4201,buf2,&n2);
-      put(b,0,dec_boost_psi(okA?buf:NULL,okA?n:0,okB?buf2:NULL,okB?n2:0,t));
-      // Failed/NRC reads invalidate the channel (-> --) rather than
-      // freezing the last good value on screen.
-      { Reading inv; inv.at_ms=t;
-        if(rd(diag,ecu,0x5822,buf,&n)) put(b,1,dec_oil_temp(buf,n,t)); else put(b,1,inv);
-        if(rd(diag,ecu,0x4300,buf,&n)) put(b,2,dec_coolant(buf,n,t)); else put(b,2,inv);
-        if(rd(diag,ecu,0x580F,buf,&n)) put(b,4,dec_intake(buf,n,t)); else put(b,4,inv);
-        if(rd(diag,ecu,0x586F,buf,&n)) put(b,5,dec_oil_press(buf,n,t)); else put(b,5,inv);
-        if(rd(diag,ecu,0x56D7,buf,&n)) put(b,6,dec_rail(buf,n,t)); else put(b,6,inv);
-        if(rd(diag,ecu,0x5889,buf,&n)) put(b,8,dec_lambda(buf,n,t)); else put(b,8,inv); } }
+    if(diag_ok){
+      // Probe both DMEs first (RPM DID): presence feeds the
+      // single/twin layout. A proven-absent DME is reprobed only
+      // every 5 s, so single-DME cars do not eat a timeout per read;
+      // forced Single skips DME2 entirely, forced Twin probes always.
+      int res[2]={0,0}; bool probed[2]={false,false};
+      Reading rpmr[2];
+      for(int b=0;b<2;b++){
+        if(g_set.dme_mode==kDmeSingle&&b==1) continue;
+        if(det.presence[b]==kDmeAbsent&&g_set.dme_mode!=kDmeTwin&&
+           t-last_probe[b]<5000) continue;
+        last_probe[b]=t; probed[b]=true;
+        res[b]=probe(diag,bank_ecu(b),buf,&n);
+        if(res[b]>0&&n>0) rpmr[b]=dec_rpm_4000(buf,n,t);
+        else { rpmr[b].at_ms=t; } }
+      for(int b=0;b<2;b++) if(probed[b]){
+        bool other=probed[1-b]&&res[1-b]>0;
+        if(det.feed(b,res[b],other))
+          nbt::app::log_info("dme %02x presence=%s (mode=%s)",
+            bank_ecu(b),det.presence[b]==kDmeAbsent?"absent":
+            (det.presence[b]==kDmePresent?"present":"unknown"),
+            g_set.dme_mode==kDmeTwin?"twin":
+            (g_set.dme_mode==kDmeSingle?"single":"auto")); }
+      pthread_mutex_lock(&g_mu);
+      g_state.dme_presence[0]=det.presence[0];
+      g_state.dme_presence[1]=det.presence[1];
+      pthread_mutex_unlock(&g_mu);
+      for(int b=0;b<2;b++){ uint8_t ecu=bank_ecu(b);
+        bool skip=(g_set.dme_mode==kDmeSingle&&b==1)||
+                  (det.presence[b]==kDmeAbsent&&g_set.dme_mode!=kDmeTwin);
+        if(probed[b]) put(b,-1,rpmr[b]);
+        if(skip){ Reading inv; inv.at_ms=t;
+          for(int ci=0;ci<10;ci++) if(kChannels[ci].twin) put(b,ci,inv);
+          continue; }
+        bool okA=rd(diag,ecu,0x4205,buf,&n); bool okB=rd(diag,ecu,0x4201,buf2,&n2);
+        put(b,0,dec_boost_psi(okA?buf:NULL,okA?n:0,okB?buf2:NULL,okB?n2:0,t));
+        { Reading inv; inv.at_ms=t;
+          if(rd(diag,ecu,0x5822,buf,&n)) put(b,1,dec_oil_temp(buf,n,t)); else put(b,1,inv);
+          if(rd(diag,ecu,0x4300,buf,&n)) put(b,2,dec_coolant(buf,n,t)); else put(b,2,inv);
+          if(rd(diag,ecu,0x580F,buf,&n)) put(b,4,dec_intake(buf,n,t)); else put(b,4,inv);
+          if(rd(diag,ecu,0x586F,buf,&n)) put(b,5,dec_oil_press(buf,n,t)); else put(b,5,inv);
+          if(rd(diag,ecu,0x56D7,buf,&n)) put(b,6,dec_rail(buf,n,t)); else put(b,6,inv);
+          if(rd(diag,ecu,0x5889,buf,&n)) put(b,8,dec_lambda(buf,n,t)); else put(b,8,inv); } } }
     if(diag_ok){ if(rd(diag,0x18,0x6000,buf,&n)) put(0,99,dec_trans_temp(buf,n,t));
       else { Reading inv; inv.at_ms=t; put(0,99,inv); }
       if(rd(diag,0x40,0xDAD6,buf,&n)) put(0,98,dec_voltage(buf,n,t));

@@ -17,12 +17,14 @@ struct Settings {
   int delta_pct;       // bank-delta warning threshold, % of range; 0 = off
   int warn_margin;     // -1 early, 0 normal, +1 late (warn/danger shift)
   bool show_peaks;     // session peaks hidden unless turned on (clean default)
+  int dme_mode;        // kDmeAuto/kDmeTwin/kDmeSingle (core.hpp)
   Settings():pressure_bar(false),temp_f(false),speed_mph(false),
-             start_page(0),delta_pct(8),warn_margin(0),show_peaks(false){
+             start_page(0),delta_pct(8),warn_margin(0),show_peaks(false),
+             dme_mode(kDmeAuto){
     custom[0]=0; custom[1]=1; custom[2]=2; }
   bool operator==(const Settings&o) const {
     return pressure_bar==o.pressure_bar&&temp_f==o.temp_f&&
-      speed_mph==o.speed_mph&&start_page==o.start_page&&
+      speed_mph==o.speed_mph&&start_page==o.start_page&&dme_mode==o.dme_mode&&
       custom[0]==o.custom[0]&&custom[1]==o.custom[1]&&
       custom[2]==o.custom[2]&&delta_pct==o.delta_pct&&
       warn_margin==o.warn_margin&&show_peaks==o.show_peaks; }
@@ -33,7 +35,9 @@ inline void settings_sanitize(Settings&s){
   for(int i=0;i<3;i++){ if(s.custom[i]<0)s.custom[i]=0;
     if(s.custom[i]>=kChannelCount)s.custom[i]=kChannelCount-1; }
   if(s.delta_pct<0)s.delta_pct=0; if(s.delta_pct>20)s.delta_pct=20;
-  if(s.warn_margin<-1)s.warn_margin=-1; if(s.warn_margin>1)s.warn_margin=1; }
+  if(s.warn_margin<-1)s.warn_margin=-1; if(s.warn_margin>1)s.warn_margin=1;
+  if(s.dme_mode<kDmeAuto)s.dme_mode=kDmeAuto;
+  if(s.dme_mode>kDmeSingle)s.dme_mode=kDmeSingle; }
 inline int page_count(const Settings&){ return 3; }  // Engine, Drivetrain, Fuelling
 inline int page_position(const Settings&,int page){
   return ((page%3)+3)%3; }
@@ -48,10 +52,11 @@ inline int settings_serialize(const Settings&s,char*out,size_t n){
   return snprintf(out,n,
     "MDECK-GAUGES-SETTINGS 1\npressure=%s\ntemp=%s\nspeed=%s\n"
     "start_page=%d\ncustom1=%d\ncustom2=%d\ncustom3=%d\n"
-    "delta_pct=%d\nwarn_margin=%d\npeaks=%s\n",
+    "delta_pct=%d\nwarn_margin=%d\npeaks=%s\ndme_mode=%s\n",
     s.pressure_bar?"bar":"psi",s.temp_f?"f":"c",s.speed_mph?"mph":"kmh",
     s.start_page+1,s.custom[0],s.custom[1],s.custom[2],
-    s.delta_pct,s.warn_margin,s.show_peaks?"on":"off"); }
+    s.delta_pct,s.warn_margin,s.show_peaks?"on":"off",
+    s.dme_mode==kDmeTwin?"twin":(s.dme_mode==kDmeSingle?"single":"auto")); }
 inline bool settings_parse(const char*text,Settings*out){
   if(!text||!out)return false;
   Settings s=*out; bool any=false;
@@ -79,6 +84,10 @@ inline bool settings_parse(const char*text,Settings*out){
       else if(!strcmp(line,"warn_margin")&&isnum)s.warn_margin=(int)num;
       else if(!strcmp(line,"peaks")&&(!strcmp(v,"on")||!strcmp(v,"off")))
         s.show_peaks=!strcmp(v,"on");
+      else if(!strcmp(line,"dme_mode")&&(!strcmp(v,"auto")||
+              !strcmp(v,"twin")||!strcmp(v,"single")))
+        s.dme_mode=!strcmp(v,"twin")?kDmeTwin:
+                   (!strcmp(v,"single")?kDmeSingle:kDmeAuto);
       else known=false;
       if(known)any=true; }
     if(!e)break; p=e+1; }
@@ -155,10 +164,10 @@ inline Reading display_reading(const Channel&c,const Reading&r,
 inline bool delta_hot(const Channel&disp,float delta,const Settings&s){
   return s.delta_pct>0&&delta>(disp.hi-disp.lo)*s.delta_pct/100.0f; }
 // ---- menu model ----
-enum { kMenuRows=6 };
+enum { kMenuRows=7 };
 inline const char* menu_label(int row){
   static const char*kLabels[kMenuRows]={
-    "UNITS","DELTA ALERT","WARNINGS","SHOW PEAKS",
+    "UNITS","DME MODE","DELTA ALERT","WARNINGS","SHOW PEAKS",
     "RESET PEAKS","RESET DEFAULTS"};
   return (row>=0&&row<kMenuRows)?kLabels[row]:""; }
 inline bool units_metric(const Settings&s){
@@ -179,12 +188,14 @@ inline void menu_value_text(int row,const Settings&s,char*out,size_t n){
   switch(row){
     case 0: snprintf(out,n,"%s",units_metric(s)?"METRIC":
                      (units_imperial(s)?"IMPERIAL":"CANADA")); break;
-    case 1: snprintf(out,n,"%s",s.delta_pct==0?"OFF":
+    case 1: snprintf(out,n,"%s",s.dme_mode==kDmeTwin?"TWIN":
+                     (s.dme_mode==kDmeSingle?"SINGLE":"AUTO")); break;
+    case 2: snprintf(out,n,"%s",s.delta_pct==0?"OFF":
                      (s.delta_pct<=4?"SENSITIVE":
                       (s.delta_pct<=8?"NORMAL":"TRACK"))); break;
-    case 2: snprintf(out,n,"%s",s.warn_margin<0?"EARLY":
+    case 3: snprintf(out,n,"%s",s.warn_margin<0?"EARLY":
                      (s.warn_margin>0?"LATE":"NORMAL")); break;
-    case 3: snprintf(out,n,"%s",s.show_peaks?"ON":"OFF"); break;
+    case 4: snprintf(out,n,"%s",s.show_peaks?"ON":"OFF"); break;
     default: snprintf(out,n,"PUSH"); break; } }
 struct MenuState { bool open; int sel; bool editing; Settings backup;
   int press_x,press_y;  // finger-down pos for touch highlight, -1 = none
@@ -200,13 +211,16 @@ inline void menu_adjust(Settings&s,int row,int dir){
   if(dir==0)return; int step=dir>0?1:-1;
   // UNITS/SHOW PEAKS direction-set: multi-detent cannot toggle back.
   if(row==0){ int pr=units_preset(s)+(dir>0?1:-1); if(pr<0)pr=0; if(pr>2)pr=2; set_units_preset(s,pr); return; }
-  if(row==3){ s.show_peaks=dir>0; return; }
+  if(row==1){ int dm=s.dme_mode+(dir>0?1:-1);  // direction-set, clamped
+    s.dme_mode=dm<kDmeAuto?kDmeAuto:(dm>kDmeSingle?kDmeSingle:dm);
+    settings_sanitize(s); return; }
+  if(row==4){ s.show_peaks=dir>0; return; }
   for(int i=0;i<(dir>0?dir:-dir);i++){
     switch(row){
-      case 1: { static const int kSteps[]={0,4,8,16};
+      case 2: { static const int kSteps[]={0,4,8,16};
                 int idx=s.delta_pct==0?0:(s.delta_pct<=4?1:(s.delta_pct<=8?2:3));
                 idx=(idx+(step>0?1:3))%4; s.delta_pct=kSteps[idx]; } break;
-      case 2: s.warn_margin+=step; break;
+      case 3: s.warn_margin+=step; break;
       default: break; } }
   settings_sanitize(s); }
 inline void menu_open(MenuState&m){
@@ -298,7 +312,7 @@ static const Rect kBackHit={30,486,180,54};  // visible BACK in settings
 // Settings rows: one geometry for render and hit-testing. Row hit area
 // fills the full 44px pitch (the old code left the 4px gap dead and
 // the 240px margins on both sides did nothing at all).
-static const int kMenuX=240,kMenuW=960,kMenuY0=72,kMenuRowH=56,kMenuGap=8;
+static const int kMenuX=240,kMenuW=960,kMenuY0=68,kMenuRowH=48,kMenuGap=6;
 inline Rect menu_row_rect(int row){
   Rect r={kMenuX,kMenuY0+row*(kMenuRowH+kMenuGap),kMenuW,kMenuRowH};
   return r; }
@@ -422,6 +436,11 @@ inline bool settings_apply_live_pair(Settings&s,const char*key,
       snprintf(buf,sizeof buf,"%d",kSteps[i]);
       if(!strcmp(value,buf)){ s.delta_pct=kSteps[i]; return true; } }
     return false; }
+  if(!strcmp(key,"dme_mode")){
+    if(!strcmp(value,"auto")){ s.dme_mode=kDmeAuto; return true; }
+    if(!strcmp(value,"twin")){ s.dme_mode=kDmeTwin; return true; }
+    if(!strcmp(value,"single")){ s.dme_mode=kDmeSingle; return true; }
+    return false; }
   if(!strcmp(key,"peaks")){
     if(!strcmp(value,"on")){ s.show_peaks=true; return true; }
     if(!strcmp(value,"off")){ s.show_peaks=false; return true; }
@@ -434,8 +453,8 @@ inline bool settings_apply_live_pair(Settings&s,const char*key,
   return false; }
 // Declared keys in package.args order (main diffs snapshots by these).
 static const char* const kLiveKeys[]={
-  "units","delta_alert","warnings","peaks"};
-static const int kLiveKeyCount=4;
+  "units","dme_mode","delta_alert","warnings","peaks"};
+static const int kLiveKeyCount=5;
 // Status line for capability `status` (Lifecycle::tick, cut to 24
 // printable ASCII by the SDK): effective RPM (never averaged) or the
 // honest no-data state, plus the page on screen.

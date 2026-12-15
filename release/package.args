@@ -15,6 +15,8 @@ engine.RPMSpeed,engine.temperature,driving.speedActual,driving.gear,driving.mode
 --setting
 units|Units|canada|metric,canada,imperial
 --setting
+dme_mode|DME mode|auto|auto,twin,single
+--setting
 delta_alert|Delta alert|normal|off,sensitive,normal,track
 --setting
 warnings|Warnings|normal|early,normal,late
@@ -25,8 +27,8 @@ release/icon.png
 --name
 MDeck Gauges
 --property
-Car|Twin-DME (12/13) + EGS (18) + BDC (40), read-only
+Car|Twin or single DME (12/13) + EGS (18) + BDC (40), read-only
 --property
 ECUs|12/13 twin DME + 18 EGS + 40 BDC voltage (read-only) + car data
 --text
-Live read-only gauges. Twin DME 12/13 shown separately, never averaged; EGS 18 trans temp, BDC 40 voltage. DID scaling is unproven: validate readings before relying on them. No writes, routines or code clearing.
+Live read-only gauges. Twin DME separate, never averaged; single-DME auto-detected, one big dial. EGS/BDC/car-data.

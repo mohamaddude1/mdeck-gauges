@@ -1,4 +1,4 @@
-# MDeck Gauges 0.8.5
+# MDeck Gauges 0.8.6
 
 Live, read-only twin-dial gauges for NBT EVO (QNX 6.5, ARMv7) head
 units, built on the NBTFoundry SDK. A native QNX program (diagnostic
@@ -8,6 +8,17 @@ Three fixed pages, three channel columns each. Every twin channel is
 a tight Bank 1 (ECU 0x12) / Bank 2 (ECU 0x13) pair of large circular
 dials with a delta pill underneath. **The twin DMEs are always shown
 separately and never averaged, merged or copied across banks.**
+
+**Single-DME powertrains are supported automatically.** OPTIONS ->
+DME MODE is Auto (default) / Twin / Single, also a declared
+live-setting. In Auto both DMEs are probed each cycle; DME2 (0x13)
+counts as absent only after 4 consecutive no-answers while DME1
+(0x12) answered, so a dead gateway never collapses the layout, and
+DME2 answering again restores twin immediately. Single layout shows
+one big dial per channel from the present DME with a SINGLE DME pill
+(no dead Bank 2 dial, no delta pill); the absent DME is reprobed
+every 5 s instead of timing out every read. Forced Single skips DME2
+entirely; forced Twin always probes and shows both banks.
 
 - Page 1, Engine: Boost / Oil Temp / Coolant
 - Page 2: Intake Temp / Oil Pressure / Trans Temp (single, EGS 0x18)
@@ -48,10 +59,8 @@ Speed from car data (`driving.speedActual`) is labelled km/h; its
 unit is unconfirmed. Car-data temperature/RPM values are a single
 pair and are never copied into either bank.
 
-This 0.8.5 community build is unsigned and has not been car-proven
-as packaged. It is derived from the private 0.8.4 build (sequence
-23006) with artwork and packaging changes only; see
-`release/notes/0.8.5.md`.
+This 0.8.6 community build is unsigned and has not been car-proven
+as packaged; see `release/notes/0.8.6.md`.
 
 ## Capabilities (release/package.args)
 

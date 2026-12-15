@@ -49,7 +49,7 @@ for setting in settings:
         and all(choice_re.fullmatch(c) for c in choices) \
         and parts[2] in choices, f"invalid setting: {setting}"
     keys.add(parts[0])
-assert keys == {"units", "delta_alert", "warnings", "peaks"}, \
+assert keys == {"units", "dme_mode", "delta_alert", "warnings", "peaks"}, \
     f"settings must mirror OPTIONS rows, got {sorted(keys)}"
 # If a sibling manager checkout exists, validate with its bridge rules.
 mgr = root.parent / "manager/tools"

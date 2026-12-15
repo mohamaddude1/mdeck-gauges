@@ -25,7 +25,7 @@ inline void fmt_scale(char*buf,size_t n,float v){
   float iv=(float)(int)(v+(v>=0?0.5f:-0.5f));
   if(fabsf(v-iv)<0.01f||fabsf(v)>=100.0f) snprintf(buf,n,"%.0f",v);
   else snprintf(buf,n,"%.1f",v); }
-// Dashboard geometry (0.8.5 community variant; enlarged dials,
+// Dashboard geometry (0.8.6 single/twin auto; enlarged dials,
 // bigger dials, no centre lines,
 // tighter twin pairs). Three channel columns; each column is one tight
 // Bank 1 / Bank 2 dial pair (never averaged), delta pill underneath.
@@ -86,7 +86,9 @@ inline void telemetry_col(FB&f,float x,const Channel&native,
                           const Reading&nb1,const Reading&nb2,bool single,
                           const Settings&set,uint64_t now_ms,
                           const Reading&npk1=Reading(),
-                          const Reading&npk2=Reading()){
+                          const Reading&npk2=Reading(),
+                          const char*single_label=NULL,
+                          const char*single_pill=NULL){
   Channel c=display_channel(native,set);
   Reading f1=nb1,f2=nb2;
   if(!fresh(nb1,now_ms))f1.valid=false;
@@ -104,8 +106,10 @@ inline void telemetry_col(FB&f,float x,const Channel&native,
   if(u[0]) text_c(f,cx,kPanelY+60,u,15,kMuted,4);
   Zone z1=zone_of(c,b1),z2=zone_of(c,b2);
   if(single){
-    dash_dial(f,cx,kDialCy-6,kSingleRad,c,b1,!strcmp(native.id,"voltage")?"BDC":"EGS",set,pk1);
-    pill(f,cx,kPanelY+384,!strcmp(native.id,"voltage")?"BDC \xC2\xB7 SINGLE":"GEARBOX \xC2\xB7 SINGLE",16,kMuted,
+    dash_dial(f,cx,kDialCy-6,kSingleRad,c,b1,
+              single_label?single_label:(!strcmp(native.id,"voltage")?"BDC":"EGS"),set,pk1);
+    pill(f,cx,kPanelY+384,single_pill?single_pill:
+         (!strcmp(native.id,"voltage")?"BDC \xC2\xB7 SINGLE":"GEARBOX \xC2\xB7 SINGLE"),16,kMuted,
          kBorderSoft,2);
     if(set.show_peaks&&pk1.valid){
       char pv[24],b[32]; fmt_val(pv,sizeof pv,c,pk1);
@@ -195,9 +199,20 @@ inline void render_gauges(FB&f,const State&s,int page,uint64_t now_ms,
                                   now_ms,peaks.trans,peaks.trans);
     else if(ci==9) telemetry_col(f,x,kChannels[9],s.voltage,s.voltage,true,set,
                                   now_ms,peaks.voltage,peaks.voltage);
-    else telemetry_col(f,x,kChannels[ci],s.bank[0].ch[ci],
-                       s.bank[1].ch[ci],false,set,now_ms,
-                       peaks.bank[0][ci],peaks.bank[1][ci]); }
+    else { int sb=0;
+      if(single_dme_layout(set.dme_mode,s,&sb)){
+        // One DME fitted (or forced): one big dial per channel from
+        // the present DME, never a dead Bank 2 dial / delta pill.
+        char lab[16]; snprintf(lab,sizeof lab,"DME %02X",bank_ecu(sb));
+        telemetry_col(f,x,kChannels[ci],s.bank[sb].ch[ci],
+                      s.bank[sb].ch[ci],true,set,now_ms,
+                      peaks.bank[sb][ci],peaks.bank[sb][ci],lab,
+                      set.dme_mode==kDmeAuto?"SINGLE DME \xC2\xB7 AUTO"
+                                            :"SINGLE DME");
+      } else
+        telemetry_col(f,x,kChannels[ci],s.bank[0].ch[ci],
+                      s.bank[1].ch[ci],false,set,now_ms,
+                      peaks.bank[0][ci],peaks.bank[1][ci]); } }
   footer_gauges(f,set,pgnum,press_x,press_y); }
 inline void render_gauges(FB&f,const State&s,int page,uint64_t now_ms,
                           const Settings&set,int press_x=-1,int press_y=-1){
@@ -221,8 +236,8 @@ inline void render_settings(FB&f,const State&s,const Settings&set,
     // Twin-dial mark only on the selected row, in a reserved slot:
     // every label starts at x+92 whether selected or not, so the mark
     // never crowds or shifts the label.
-    if(sel) mdeck_mark(f,x+24,y+19,17);
-    text(f,x+92,y+18,menu_label(i),20,sel?kWhite:kMuted,3);
+    if(sel) mdeck_mark(f,x+24,y+15,17);
+    text(f,x+92,y+14,menu_label(i),20,sel?kWhite:kMuted,3);
     bool armed=(i==m.confirm_row);
     char v[40];
     if(armed) snprintf(v,sizeof v,"PUSH AGAIN");
@@ -236,7 +251,7 @@ inline void render_settings(FB&f,const State&s,const Settings&set,
           (editing||armed)?1.0f:0.85f);
     if(!editing) rrect(f,vx+1,y+12,vw-2,row_h-24,(row_h-24)/2,
                        armed?Col{52,26,18}:kFace,0.94f);
-    text_c(f,vx+vw/2,y+18,v,20,
+    text_c(f,vx+vw/2,y+14,v,20,
            editing?kWhite:(armed?kWhite:(sel?kIceLite:kMuted)),2.5f);
     if(chev){  // drawn chevrons: no < > glyphs in the font atlas
       float cy=y+row_h/2;
@@ -272,6 +287,7 @@ inline void render_settings(FB&f,const State&s,const Settings&set,
                            :"WHEEL  PUSH  BACK",15,kMuted,2.2f); }
 #ifdef MDECK_SIM
 inline State sim_gauges(){ State s; s.sim=true;
+  s.dme_presence[0]=s.dme_presence[1]=kDmePresent;
   float v[2][10]={{18.4f,104,96,0,38,4.6f,210,12.5f,0.86f,14.2f},{17.9f,107,97,0,41,4.4f,205,11.8f,0.88f,14.2f}};
   for(int b=0;b<2;b++)for(int i=0;i<10;i++){ s.bank[b].ch[i].valid=true; s.bank[b].ch[i].value=v[b][i]; }
   s.trans.valid=true; s.trans.value=88;
