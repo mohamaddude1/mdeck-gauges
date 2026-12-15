@@ -199,7 +199,15 @@ inline void render_gauges(FB&f,const State&s,int page,uint64_t now_ms,
                                   now_ms,peaks.trans,peaks.trans);
     else if(ci==9) telemetry_col(f,x,kChannels[9],s.voltage,s.voltage,true,set,
                                   now_ms,peaks.voltage,peaks.voltage);
-    else { int sb=0;
+    else if(!kChannels[ci].twin){
+      // Single-sensor channel (oil pressure): one big dial from
+      // DME1 0x12 only, in twin AND single-DME layouts alike. The
+      // DME2 substitute value is never shown and there is no delta.
+      telemetry_col(f,x,kChannels[ci],s.bank[0].ch[ci],
+                    s.bank[0].ch[ci],true,set,now_ms,
+                    peaks.bank[0][ci],peaks.bank[0][ci],"DME 12",
+                    "SINGLE SENSOR");
+    } else { int sb=0;
       if(single_dme_layout(set.dme_mode,s,&sb)){
         // One DME fitted (or forced): one big dial per channel from
         // the present DME, never a dead Bank 2 dial / delta pill.
@@ -288,7 +296,7 @@ inline void render_settings(FB&f,const State&s,const Settings&set,
 #ifdef MDECK_SIM
 inline State sim_gauges(){ State s; s.sim=true;
   s.dme_presence[0]=s.dme_presence[1]=kDmePresent;
-  float v[2][10]={{18.4f,104,96,0,38,4.6f,210,12.5f,0.86f,14.2f},{17.9f,107,97,0,41,4.4f,205,11.8f,0.88f,14.2f}};
+  float v[2][10]={{18.4f,104,96,0,38,2.83f,210,12.5f,0.86f,14.2f},{17.9f,107,97,0,41,0.48f,205,11.8f,0.88f,14.2f}};  // oil press: photo fixture 41 psi DME1; 0.48 bar = 7 psi DME2 substitute, must never render
   for(int b=0;b<2;b++)for(int i=0;i<10;i++){ s.bank[b].ch[i].valid=true; s.bank[b].ch[i].value=v[b][i]; }
   s.trans.valid=true; s.trans.value=88;
   s.voltage.valid=true; s.voltage.value=14.2f;
@@ -302,6 +310,7 @@ inline Peaks sim_peaks(const State&s){ Peaks pk; pk.observe_state(s);
   pk.bank[0][0].value=21.6f; pk.bank[1][0].value=20.9f;   // boost
   pk.bank[0][1].value=112;   pk.bank[1][1].value=115;     // oil temp
   pk.bank[0][2].value=101;   pk.bank[1][2].value=102;     // coolant
+  pk.bank[0][5].valid=true; pk.bank[0][5].value=3.4f;  // oil press peak, DME1 only
   pk.trans.value=94; return pk; }
 #endif  // MDECK_SIM: mock data is desktop-only, never in the car binary
 } // namespace mdeck

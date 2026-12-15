@@ -1,4 +1,4 @@
-# MDeck Gauges 0.8.6
+# MDeck Gauges 0.8.7
 
 Live, read-only twin-dial gauges for NBT EVO (QNX 6.5, ARMv7) head
 units, built on the NBTFoundry SDK. A native QNX program (diagnostic
@@ -8,6 +8,12 @@ Three fixed pages, three channel columns each. Every twin channel is
 a tight Bank 1 (ECU 0x12) / Bank 2 (ECU 0x13) pair of large circular
 dials with a delta pill underneath. **The twin DMEs are always shown
 separately and never averaged, merged or copied across banks.**
+Oil pressure is the one exception: it has a single sensor on DME1
+(0x12, DID 586F). DME2 (0x13) answers the same DID with a slave
+substitute value (observed 7 psi against a true 41 psi), so 0.8.7
+polls 586F on 0x12 only and shows one big dial (radius 126) labelled
+DME 12 with a SINGLE SENSOR pill -- no Bank 2 dial, no delta, peak
+from DME1 only.
 
 **Single-DME powertrains are supported automatically.** OPTIONS ->
 DME MODE is Auto (default) / Twin / Single, also a declared
@@ -21,7 +27,7 @@ every 5 s instead of timing out every read. Forced Single skips DME2
 entirely; forced Twin always probes and shows both banks.
 
 - Page 1, Engine: Boost / Oil Temp / Coolant
-- Page 2: Intake Temp / Oil Pressure / Trans Temp (single, EGS 0x18)
+- Page 2: Intake Temp / Oil Pressure (single sensor, DME 0x12) / Trans Temp (single, EGS 0x18)
 - Page 3, Fuelling: Lambda / Rail Pressure / Voltage (single, BDC 0x40)
 
 The header strip shows gear, speed and effective RPM (twin-DME
@@ -49,7 +55,7 @@ shown as `--`, never clamped or substituted.
 | Oil temp | 0x12/0x13 | 5822 | u8 - 60 C |
 | Coolant | 0x12/0x13 | 4300 | s16 x 0.1 - 273.14 C (2-byte only) |
 | Intake temp | 0x12/0x13 | 580F | raw x 0.75 - 48 C |
-| Oil pressure | 0x12/0x13 | 586F | u16 x 0.001 bar |
+| Oil pressure | 0x12 only (single sensor) | 586F | u16 x 0.001 bar |
 | Rail pressure | 0x12/0x13 | 56D7 | raw x 0.02 bar |
 | Lambda | 0x12/0x13 | 5889 | raw x 16/65536 |
 | Trans temp | 0x18 | 6000 | u8 - 40 C |

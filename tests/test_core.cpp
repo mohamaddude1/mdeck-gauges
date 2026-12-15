@@ -436,4 +436,44 @@ int main(){
     sim.dme_presence[1]=kDmeAbsent;
     render_gauges(fs,sim,0,0,Settings(),spk);
     CK(memcmp(ft.px,fs.px,sizeof ft.px)!=0); }
+  { // Oil pressure single sensor (car photo: Bank 1 41 psi,
+    // Bank 2 7 psi slave substitute on DME2 0x13 DID 586F).
+    CK(!kChannels[kOilPressCh].twin);
+    CK(kChannels[kOilPressCh].did==0x586F);
+    uint8_t op41[]={0x0B,0x0B};  // 2827 x 0.001 bar = 2.827 bar
+    Reading r41=dec_oil_press(op41,2,1);
+    CK(r41.valid&&near(r41.value,2.827f));
+    CK(near(convert_value(kChannels[5],r41.value,Settings()),41.0f));
+    uint8_t op7[]={0x01,0xE3};   // 483 x 0.001 bar = 0.483 bar = 7 psi
+    Reading r7=dec_oil_press(op7,2,1);
+    CK(r7.valid&&near(convert_value(kChannels[5],r7.value,Settings()),7.0f));
+    // Peak: DME1 only; DME2 substitute never peaks, even if higher.
+    Peaks pk; pk.observe(1,kOilPressCh,r7);
+    CK(!pk.bank[1][kOilPressCh].valid&&!pk.bank[0][kOilPressCh].valid);
+    pk.observe(0,kOilPressCh,r41);
+    Reading hi; hi.valid=true; hi.value=9.9f; pk.observe(1,kOilPressCh,hi);
+    CK(pk.bank[0][kOilPressCh].valid&&near(pk.bank[0][kOilPressCh].value,2.827f));
+    CK(!pk.bank[1][kOilPressCh].valid);
+    // Render: page 2 identical whether DME2 substitute is present,
+    // different, or absent -- never shown, no delta pill from it.
+    // (Twin layout and single-DME layout alike.)
+    static FB fo1,fo2,fo3,fo4;
+    State photo=sim_gauges();
+    photo.bank[0].ch[5]=r41; photo.bank[1].ch[5]=r7;
+    Peaks ppk; ppk.observe_state(photo);
+    CK(ppk.bank[0][5].valid&&!ppk.bank[1][5].valid);
+    Settings pk_on; pk_on.show_peaks=true;
+    render_gauges(fo1,photo,1,0,pk_on,ppk);
+    State photo2=photo; photo2.bank[1].ch[5]=hi;  // substitute changes
+    render_gauges(fo2,photo2,1,0,pk_on,ppk);
+    CK(memcmp(fo1.px,fo2.px,sizeof fo1.px)==0);
+    State photo3=photo; photo3.bank[1].ch[5]=Reading();  // absent
+    render_gauges(fo3,photo3,1,0,pk_on,ppk);
+    CK(memcmp(fo1.px,fo3.px,sizeof fo1.px)==0);
+    State photo4=photo; photo4.dme_presence[1]=kDmeAbsent;
+    State photo5=photo3; photo5.dme_presence[1]=kDmeAbsent;
+    render_gauges(fo4,photo4,1,0,pk_on,ppk);
+    static FB fo5; render_gauges(fo5,photo5,1,0,pk_on,ppk);
+    CK(memcmp(fo4.px,fo5.px,sizeof fo4.px)==0);
+    CK(kSingleRad==126); }  // single big dial radius
   printf("%d/%d passed\n",total-fails,total); return fails?1:0; }

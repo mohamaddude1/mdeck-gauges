@@ -16,7 +16,7 @@
 #include <string.h>
 #include <unistd.h>
 using namespace mdeck;
-static const char* kVersion="0.8.6";
+static const char* kVersion="0.8.7";
 static State g_state; static pthread_mutex_t g_mu=PTHREAD_MUTEX_INITIALIZER;
 static volatile bool g_run=true; static int g_page=0;
 static Settings g_set; static MenuState g_menu; static Peaks g_peaks;
@@ -242,7 +242,7 @@ static void* poll_thread(void*){
                   (det.presence[b]==kDmeAbsent&&g_set.dme_mode!=kDmeTwin);
         if(probed[b]) put(b,-1,rpmr[b]);
         if(skip){ Reading inv; inv.at_ms=t;
-          for(int ci=0;ci<10;ci++) if(kChannels[ci].twin) put(b,ci,inv);
+          for(int ci=0;ci<10;ci++) put(b,ci,inv);  // incl. single-sensor oil press (bank 0)
           continue; }
         bool okA=rd(diag,ecu,0x4205,buf,&n); bool okB=rd(diag,ecu,0x4201,buf2,&n2);
         put(b,0,dec_boost_psi(okA?buf:NULL,okA?n:0,okB?buf2:NULL,okB?n2:0,t));
@@ -250,7 +250,11 @@ static void* poll_thread(void*){
           if(rd(diag,ecu,0x5822,buf,&n)) put(b,1,dec_oil_temp(buf,n,t)); else put(b,1,inv);
           if(rd(diag,ecu,0x4300,buf,&n)) put(b,2,dec_coolant(buf,n,t)); else put(b,2,inv);
           if(rd(diag,ecu,0x580F,buf,&n)) put(b,4,dec_intake(buf,n,t)); else put(b,4,inv);
-          if(rd(diag,ecu,0x586F,buf,&n)) put(b,5,dec_oil_press(buf,n,t)); else put(b,5,inv);
+          // Oil pressure: single sensor on DME1 0x12 only. DME2
+          // 0x13 DID 586F is a slave substitute (7 psi vs 41 psi
+          // in the car photo): never polled, shown or delta-ed.
+          if(b==0){ if(rd(diag,ecu,0x586F,buf,&n)) put(b,5,dec_oil_press(buf,n,t)); else put(b,5,inv); }
+          else put(b,5,inv);
           if(rd(diag,ecu,0x56D7,buf,&n)) put(b,6,dec_rail(buf,n,t)); else put(b,6,inv);
           if(rd(diag,ecu,0x5889,buf,&n)) put(b,8,dec_lambda(buf,n,t)); else put(b,8,inv); } } }
     if(diag_ok){ if(rd(diag,0x18,0x6000,buf,&n)) put(0,99,dec_trans_temp(buf,n,t));

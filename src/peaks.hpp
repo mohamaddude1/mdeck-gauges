@@ -12,6 +12,7 @@ struct Peaks {
   // ci: 0..9 channel, 99 = trans, 98 = voltage (singles, bank ignored)
   void observe(int bank_idx,int ci,const Reading&r){
     if(!r.valid) return;
+    if(ci==kOilPressCh&&bank_idx!=0) return;  // DME2 substitute: never peak
     Reading*slot=NULL;
     if(ci==99) slot=&trans;
     else if(ci==98) slot=&voltage;

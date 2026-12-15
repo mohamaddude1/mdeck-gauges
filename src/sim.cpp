@@ -66,6 +66,12 @@ int main(int argc,char**argv){ const char*out=argc>1?argv[1]:"."; char p[512];
     menu_push(cm,cs);  // confirm: fires, toast shows
     render_settings(fb,s,cs,cm,0);
     snprintf(p,sizeof p,"%s/gauges-settings-toast.ppm",out); write_ppm(p); }
+  // Oil pressure single sensor: page 2 twin layout, peaks on.
+  // DME1 41 psi big dial DME 12 / SINGLE SENSOR; DME2 7 psi
+  // substitute in state must not appear, no delta pill.
+  { Settings pkset; pkset.show_peaks=true;
+    render_gauges(fb,s,1,0,pkset,pk);
+    snprintf(p,sizeof p,"%s/gauges-oilpress-single-sensor.ppm",out); write_ppm(p); }
   // Single-DME auto layout: DME2 proven absent -> one big dial each.
   { State single=s; single.dme_presence[1]=kDmeAbsent;
     render_gauges(fb,single,0,0,Settings(),pk);

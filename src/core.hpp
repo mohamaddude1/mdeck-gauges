@@ -128,7 +128,11 @@ static const Channel kChannels[] = {
  {"coolant","COOLANT","C",0x4300,0,140,70,112,0,120,0,true},
  {"trans","TRANS","C",0x6000,0,160,40,115,0,130,0,false},
  {"intake","INTAKE","C",0x580F,-20,100,-20,60,-20,80,0,true},
- {"oilpress","OIL PRESS","bar",0x586F,0,10,1.0f,7,0.5f,9,1,true},
+ // Oil pressure has ONE sensor, on DME1 0x12 only (DID 586F
+ // u16 x 0.001 bar). DME2 0x13 answers the same DID with a slave
+ // substitute value (car photo: Bank 2 7 psi vs Bank 1 41 psi),
+ // so it is never polled, shown, delta-ed or peaked: twin=false.
+ {"oilpress","OIL PRESS","bar",0x586F,0,10,1.0f,7,0.5f,9,1,false},
  {"rail","RAIL","bar",0x56D7,0,350,30,320,10,340,0,true},
  {"timing","TIMING","deg",0x4A49,-10,40,-5,35,-10,40,1,true},
  // Lambda lean danger >1.05 and voltage overvoltage danger >15.2 V are
@@ -137,6 +141,7 @@ static const Channel kChannels[] = {
  {"voltage","VOLTAGE","V",0xDAD6,8,16,11.8f,15.0f,11.0f,15.2f,1,false},
 };
 static const int kChannelCount=10;
+static const int kOilPressCh=5;  // single sensor, DME1 0x12 only
 struct BankState { Reading ch[10]; Reading rpm; };
 // Single/twin-DME compatibility: some powertrains have only DME 0x12.
 // Presence is tri-state per bank; absence is only declared after

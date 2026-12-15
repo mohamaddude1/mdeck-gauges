@@ -31,4 +31,4 @@ Car|Twin or single DME (12/13) + EGS (18) + BDC (40), read-only
 --property
 ECUs|12/13 twin DME + 18 EGS + 40 BDC voltage (read-only) + car data
 --text
-Live read-only gauges. Twin DME separate, never averaged; single-DME auto-detected, one big dial. EGS/BDC/car-data.
+Live read-only gauges. Twin DME separate, never averaged; oil pressure single sensor DME 12 only. EGS/BDC/car-data.
