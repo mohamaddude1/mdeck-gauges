@@ -1,0 +1,32 @@
+--app
+mdeck-gauges
+--compat
+nbt_6.5_armv7
+--bridge
+1.20
+--bridge-uses
+show,controller
+--bridge-optional
+status,live-settings,diag,car-data,touch
+--bridge-diag
+12:read,13:read,18:read,40:read
+--bridge-cds
+engine.RPMSpeed,engine.temperature,driving.speedActual,driving.gear,driving.mode
+--setting
+units|Units|canada|metric,canada,imperial
+--setting
+delta_alert|Delta alert|normal|off,sensitive,normal,track
+--setting
+warnings|Warnings|normal|early,normal,late
+--setting
+peaks|Show peaks|off|off,on
+--icon
+release/icon.png
+--name
+MDeck Gauges
+--property
+Car|Twin-DME (12/13) + EGS (18) + BDC (40), read-only
+--property
+ECUs|12/13 twin DME + 18 EGS + 40 BDC voltage (read-only) + car data
+--text
+Live read-only gauges. Twin DME 12/13 shown separately, never averaged; EGS 18 trans temp, BDC 40 voltage. DID scaling is unproven: validate readings before relying on them. No writes, routines or code clearing.
