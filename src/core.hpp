@@ -82,8 +82,8 @@ inline bool cd_json_number(const char*text,const char*key,double*out){
     *out=d; return true; }
   return false; }
 inline Reading cd_range(double raw,double lo,double hi,uint64_t t){
-  Reading r; r.at_ms=t; r.raw=raw>=0?(uint32_t)raw:0;
-  if(raw<lo||raw>hi) return r; r.value=(float)raw; r.valid=true; return r; }
+  Reading r; r.at_ms=t;
+  if(raw<lo||raw>hi) return r; r.raw=raw>=0?(uint32_t)raw:0; r.value=(float)raw; r.valid=true; return r; }
 inline Reading dec_cd_rpm(const char*json,uint64_t t){
   double v; if(!cd_json_number(json,"RPMSpeed",&v)){ Reading r;r.at_ms=t;return r; }
   return cd_range(v,0,12000,t); }  // 65535 = unavailable
@@ -96,12 +96,14 @@ inline Reading dec_cd_temp(const char*json,const char*key,uint64_t t){
 inline Gear dec_cd_gear(const char*json,uint64_t t){
   Gear g; g.at_ms=t; double v;
   if(!cd_json_number(json,"gear",&v)) return g;
+  if(v<-1000||v>1000) return g;
   int code=(int)(v>=0?v+0.5:v-0.5); g.raw_code=code;
   if(code>=1&&code<=3){ g.gear=1-code; g.valid=true; }        // N, R, P
   else if(code>=5&&code<=12){ g.gear=code-4; g.valid=true; }  // 1..8
   return g; }
 inline bool dec_cd_mode(const char*json,int*mode){
   double v; if(!cd_json_number(json,"mode",&v)) return false;
+  if(v<-1000||v>1000) return false;
   int m=(int)(v>=0?v+0.5:v-0.5);
   if(m<0||m>99) return false; *mode=m; return true; }
 inline void gear_text(char*out,size_t n,const Gear&g){

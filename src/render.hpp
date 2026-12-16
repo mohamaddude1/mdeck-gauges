@@ -50,6 +50,7 @@ inline void paint_bg(FB&f){
 
 // ---- primitives ----
 inline void disc(FB&f,float cx,float cy,float rad,Col c,float a=1){
+  if(!(rad>0)||rad>400||!(cx==cx)||!(cy==cy)) return;  // geometry guard
   for(int y=(int)(cy-rad-1);y<=cy+rad+1;y++)
     for(int x=(int)(cx-rad-1);x<=cx+rad+1;x++){
       float d=sqrtf((x-cx)*(x-cx)+(y-cy)*(y-cy));
@@ -61,7 +62,8 @@ inline void ring(FB&f,float cx,float cy,float rad,float w,Col c,float a=1){
       f.blend(x,y,(w/2-d+0.5f)*a,c.r,c.g,c.b); } }
 inline void arc(FB&f,float cx,float cy,float rad,float w,float a0,float a1,
                 Col c,float alpha=1){
-  int steps=(int)(fabsf(a1-a0)*rad/1.5f)+8;
+  if(!(rad>0)||rad>400||!(a0==a0)||!(a1==a1)) return;
+  int steps=(int)(fabsf(a1-a0)*rad/1.5f)+8; if(steps>2000)steps=2000;
   for(int i=0;i<=steps;i++){ float a=a0+(a1-a0)*i/steps;
     disc(f,cx+rad*cosf(a),cy+rad*sinf(a),w/2,c,alpha); } }
 inline void line(FB&f,float x0,float y0,float x1,float y1,float w,Col c,
@@ -172,6 +174,7 @@ static const float kDialA0=2.356f;        // 135 deg, gap at bottom
 static const float kDialSweep=4.712f;     // 270 deg sweep
 static const float kDialArcW=10;          // thick value/track arc (was 7)
 inline float dial_frac(const Channel&c,float v){
+  if(!(v==v)) return 0;  // NaN guard: never feed geometry
   float t=(v-c.lo)/(c.hi-c.lo);
   return t<0?0:(t>1?1:t); }
 inline float dial_angle(const Channel&c,float v){
