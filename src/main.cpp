@@ -16,7 +16,7 @@
 #include <string.h>
 #include <unistd.h>
 using namespace mdeck;
-static const char* kVersion="0.8.8";
+static const char* kVersion="0.8.9";
 static State g_state; static pthread_mutex_t g_mu=PTHREAD_MUTEX_INITIALIZER;
 static volatile bool g_run=true; static int g_page=0;
 static Settings g_set;
@@ -191,31 +191,123 @@ static int probe(nbt::app::Diag&d,uint8_t ecu,uint8_t*buf,size_t*n){
   if(st==nbt::app::Diag::kOk) return 1;
   if(st==nbt::app::Diag::kTimeout||st==nbt::app::Diag::kNoRoute) return -1;
   return 0; }
+static int g_cd_rpm_changes=0;  // poll-thread only, for the 5 s stats
 static void poll_car_data(nbt::app::CarData&car,uint64_t t){
   // Names declared --bridge-cds (release/package.args), nf-gauges route.
-  // Raw JSON logged on change: speed unit is unconfirmed (shown km/h)
-  // and gear/mode codes are verified against these lines in the car.
-  // iDrive writes a value when it changes; an unchanged one is still
-  // current, so it is re-stamped fresh each poll.
-  static const char*kNames[5]={"engine.RPMSpeed","engine.temperature",
-    "driving.speedActual","driving.gear","driving.mode"};
-  static char last[5][201]; static uint64_t seqs[5]={0,0,0,0,0};
-  for(int i=0;i<5;i++){ char v[201]; uint64_t seq=0;
+  // driving.mode is NOT read: it answers {"error":401} on this car and
+  // nothing displays it. Gear is logged only when the gear itself
+  // changes (the bridge bumps the sequence every read, which flooded
+  // the 0.8.8 log with identical gear lines). Temperatures move
+  // slowly: read at 1 Hz, rpm/speed/gear every cycle.
+  static const char*kNames[4]={"engine.RPMSpeed","engine.temperature",
+    "driving.speedActual","driving.gear"};
+  static char last[4][201]; static uint64_t last_temp=0;
+  static int last_gear_code=-999;
+  for(int i=0;i<4;i++){ char v[201]; uint64_t seq=0;
+    if(i==1&&t-last_temp<1000) continue;
     if(!car.read(kNames[i],v,sizeof v,&seq)) continue;
-    if(seq!=seqs[i]||strcmp(v,last[i])){
-      if(i>=3) nbt::app::log_info("car-data %s raw='%s'",kNames[i],v);
-      snprintf(last[i],sizeof last[i],"%s",v); seqs[i]=seq; }
+    if(i==1) last_temp=t;
+    bool changed=strcmp(v,last[i])!=0;
+    if(changed){ snprintf(last[i],sizeof last[i],"%s",v);
+      if(i==0) g_cd_rpm_changes++; }
     pthread_mutex_lock(&g_mu);
     switch(i){
       case 0: g_state.cd_rpm=dec_cd_rpm(v,t); break;
       case 1: g_state.cd_coolant=dec_cd_temp(v,"engine",t);
               g_state.cd_oil=dec_cd_temp(v,"oil",t); break;
       case 2: g_state.speed=dec_cd_speed(v,t); break;
-      case 3: g_state.gear=dec_cd_gear(v,t); break;
-      case 4: { int m=0; g_state.cd_mode_valid=dec_cd_mode(v,&m);
-                if(g_state.cd_mode_valid) g_state.cd_mode=m; } break;
+      case 3: g_state.gear=dec_cd_gear(v,t);
+              if(g_state.gear.valid&&
+                 g_state.gear.raw_code!=last_gear_code){
+                last_gear_code=g_state.gear.raw_code;
+                nbt::app::log_info("car-data driving.gear raw='%s'",v); }
+              break;
     }
     pthread_mutex_unlock(&g_mu); } }
+
+// ---- Batched multi-DID polling (0.8.9) ----
+// 0.8.8 car log: 10-11 cycles/5 s, avg ~490-530 ms. Root cause: SIX
+// sequential bridge reads per cycle (RPM probe x2 banks, boost x2,
+// slow x2), each ~80 ms of MOST-tunnel/bridge latency, plus car-data.
+// Manager policy allows UDS 22 with several DIDs in ONE request
+// (read class; <=16 bytes for the tunnel = <=7 DIDs), so each bank
+// now answers boost + all its slow channels in a single request:
+// 2 diag requests/cycle instead of 6. The big 4000 RPM block rides
+// along every 4th cycle (header RPM between those is car-data, which
+// effective_rpm prefers only when diag RPM is stale; diag RPM is
+// refreshed ~2-3x/s, inside its 3 s freshness).
+// If an ECU rejects multi-DID (NRC/malformed), the bank downgrades
+// full -> core -> single reads and re-probes upward every 30 s, so a
+// car that cannot batch still gets the 0.8.8 behaviour, never worse.
+struct BatchItem { DidSpec spec; int kind; int ci; };
+// kind: 0 boost 1 oiltemp 2 coolant 3 intake 4 oilpress 5 rail
+//       6 lambda 7 baro-cache 8 rpm-4000
+struct PollStats { int diag_reqs; uint64_t diag_ms; int cd_calls;
+  uint64_t cd_ms; PollStats():diag_reqs(0),diag_ms(0),cd_calls(0),cd_ms(0){} };
+static int build_batch(int bank,int level,uint64_t cycle,bool baro_known,
+                       BatchItem*items){
+  int n=0;
+  #define ADD(did_,kind_,ci_) do{ items[n].spec.did=(did_); \
+    items[n].spec.len=did_data_len(did_); items[n].kind=(kind_); \
+    items[n].ci=(ci_); n++; }while(0)
+  if(cycle%4==3){  // RPM cycle: boost + 4000 block (rest-of-answer)
+    ADD(0x4205,0,0);
+    items[n].spec.did=0x4000; items[n].spec.len=0;
+    items[n].kind=8; items[n].ci=-1; n++;
+    return n; }
+  ADD(0x4205,0,0); ADD(0x5822,1,1); ADD(0x4300,2,2);
+  if(level>=2){
+    ADD(0x580F,3,4);
+    if(bank==0) ADD(0x586F,4,5);  // oil pressure: DME1 sensor only
+    ADD(0x56D7,5,6);
+    // Bank 1 has a free slot (no oil-pressure sensor): lambda AND
+    // barometric. Bank 0's 7th slot alternates lambda / barometric
+    // refresh (weather/altitude pace; baro first until it lands,
+    // boost needs it).
+    if(bank==1){ ADD(0x5889,6,8); ADD(0x4201,7,0); }
+    else if(!baro_known||cycle%16==0) ADD(0x4201,7,0);
+    else ADD(0x5889,6,8);
+  } else if(bank==0) ADD(0x586F,4,5);
+  #undef ADD
+  return n; }
+// One batched request. Returns 1 answered+parsed+applied, 0 answered
+// but rejected/unparseable (downgrade candidate), -1 timeout/no-route
+// (presence miss), -2 inconclusive (busy/refused/no channel).
+static int batch_read(nbt::app::Diag&diag,int bank,const BatchItem*items,
+                      int count,uint8_t baro_buf[2][2],size_t baro_n[2],
+                      PollStats&stats){
+  uint8_t uds[15]; uds[0]=0x22;
+  DidSpec specs[7];
+  for(int i=0;i<count;i++){ specs[i]=items[i].spec;
+    uds[1+2*i]=(uint8_t)(items[i].spec.did>>8);
+    uds[2+2*i]=(uint8_t)items[i].spec.did; }
+  uint8_t ans[160]; size_t got=0;
+  uint64_t t0=nbt::app::monotonic_ms();
+  nbt::app::Diag::Status st=diag.request(bank_ecu(bank),uds,1+2*count,
+                                         ans,sizeof ans,&got,400);
+  stats.diag_reqs++; stats.diag_ms+=nbt::app::monotonic_ms()-t0;
+  if(st==nbt::app::Diag::kTimeout||st==nbt::app::Diag::kNoRoute)
+    return -1;
+  if(st!=nbt::app::Diag::kOk) return -2;
+  if(got>=1&&ans[0]==0x7F) return 0;  // NRC: answered, batch refused
+  size_t offs[7],lens[7];
+  if(!parse_multi_did(ans,got,specs,count,offs,lens)) return 0;
+  uint64_t done=nbt::app::monotonic_ms();
+  for(int i=0;i<count;i++){
+    const uint8_t*p=ans+offs[i]; size_t m=lens[i]; Reading r;
+    switch(items[i].kind){
+      case 0: r=dec_boost_psi(p,m,baro_buf[bank],baro_n[bank],done); break;
+      case 1: r=dec_oil_temp(p,m,done); break;
+      case 2: r=dec_coolant(p,m,done); break;
+      case 3: r=dec_intake(p,m,done); break;
+      case 4: r=dec_oil_press(p,m,done); break;
+      case 5: r=dec_rail(p,m,done); break;
+      case 6: r=dec_lambda(p,m,done); break;
+      case 7: if(m==2){ memcpy(baro_buf[bank],p,2); baro_n[bank]=2; }
+              continue;
+      default: r=dec_rpm_4000(p,m,done); break; }
+    if(r.valid) put(bank,items[i].ci,r); }
+  return 1; }
 
 static void* poll_thread(void*){
   nbt::app::Diag diag; const bool diag_ok=diag.init();
@@ -224,41 +316,75 @@ static void* poll_thread(void*){
   g_state.car_data_ok=car_ok; pthread_mutex_unlock(&g_mu);
   nbt::app::log_info("mdeck-gauges diag %s car-data %s",
     diag_ok?"ready":"unavailable",car_ok?"ready":"unavailable");
-  uint8_t buf[64],buf2[64]; size_t n=0,n2=0; uint64_t last_cd=0;
+  uint8_t buf[64]; size_t n=0; uint64_t last_cd=0;
   DmeDetector det; uint64_t last_probe[2]={0,0};
-  // Fast/slow split (0.8.8): before, EVERY cycle read RPM+boost+6 slow
-  // channels per bank + trans + voltage = 17 sequential bridge reads
-  // + 120 ms sleep, so boost refreshed ~1 Hz while driving. Now the
-  // fast path is RPM + boost-abs per bank (barometric cached, refreshed
-  // in the slow rotation: it moves with weather/altitude, not throttle),
-  // plus ONE slow channel per cycle round-robin. Fast cycle = 4-5 reads.
-  // Failed reads keep the last good value; fresh() grays it after 3 s
-  // instead of flickering to "--" on a single dropped answer.
   uint8_t baro_buf[2][2]={{0,0},{0,0}}; size_t baro_n[2]={0,0};
-  uint64_t baro_try[2]={0,0};
-  int slow_idx=0; uint64_t stat_at=0; int stat_cycles=0;
-  uint64_t stat_cycle_ms=0,stat_max_ms=0;
-  // Slow rotation: {bank, channel, did, decoder-kind}
-  // kind: 0 oiltemp 1 coolant 2 intake 3 oilpress 4 rail 5 lambda
-  //       6 trans 7 voltage 8 baro-refresh
+  int level[2]={2,2}; int reject_streak[2]={0,0};
+  int timeout_streak[2]={0,0}; uint64_t level_changed[2]={0,0};
+  uint64_t cycle=0; int slow_idx=0;
+  uint64_t stat_at=0; int stat_cycles=0;
+  uint64_t stat_cycle_ms=0,stat_max_ms=0; PollStats stats;
+  // Single-read fallback rotation (level 0 only): one per cycle.
   static const int kSlow[][4]={
     {0,1,0x5822,0},{1,1,0x5822,0},{0,8,0x5889,5},{1,8,0x5889,5},
     {0,6,0x56D7,4},{1,6,0x56D7,4},{0,2,0x4300,1},{1,2,0x4300,1},
     {0,5,0x586F,3},{0,4,0x580F,2},{1,4,0x580F,2},
     {0,99,0x6000,6},{0,98,0xDAD6,7},{0,0,0x4201,8},{1,0,0x4201,8}};
   const int kSlowCount=(int)(sizeof kSlow/sizeof kSlow[0]);
-  while(g_run){ uint64_t t=nbt::app::monotonic_ms();
+  while(g_run){ uint64_t t=nbt::app::monotonic_ms(); cycle++;
     bool skip_bank[2]={false,false}; int res[2]={0,0};
-    if(diag_ok){ bool probed[2]={false,false};
+    bool probed[2]={false,false};
+    if(diag_ok){
       for(int b=0;b<2;b++){
         if(g_dme_mode==kDmeSingle&&b==1){ skip_bank[b]=true; continue; }
         if(det.presence[b]==kDmeAbsent&&g_dme_mode!=kDmeTwin&&
            t-last_probe[b]<5000){ skip_bank[b]=true; continue; }
         last_probe[b]=t; probed[b]=true;
-        res[b]=probe(diag,bank_ecu(b),buf,&n);
-        uint64_t done=nbt::app::monotonic_ms();
-        if(res[b]>0&&n>0) put(b,-1,dec_rpm_4000(buf,n,done));
-        // miss: keep last RPM; freshness grays it, detector counts it
+        if(level[b]>0){
+          BatchItem items[7];
+          int cnt=build_batch(b,level[b],cycle,baro_n[b]==2,items);
+          int r=batch_read(diag,b,items,cnt,baro_buf,baro_n,stats);
+          res[b]=r==1||r==0?1:(r==-1?-1:0);
+          if(r==1){ reject_streak[b]=0; timeout_streak[b]=0;
+            if(level[b]<2&&t-level_changed[b]>=30000){
+              level[b]++; level_changed[b]=t;
+              nbt::app::log_info("dme %02x multi-did level up -> %d",
+                                 bank_ecu(b),level[b]); } }
+          else if(r==0){ timeout_streak[b]=0;
+            if(++reject_streak[b]>=2&&level[b]>0){
+              level[b]--; reject_streak[b]=0; level_changed[b]=t;
+              nbt::app::log_info("dme %02x multi-did rejected, "
+                "level down -> %d",bank_ecu(b),level[b]); } }
+          else if(r==-1){
+            if(++timeout_streak[b]>=4&&level[b]>0){
+              level[b]--; timeout_streak[b]=0; level_changed[b]=t;
+              nbt::app::log_info("dme %02x multi-did timeouts, "
+                "level down -> %d",bank_ecu(b),level[b]); } }
+        } else {
+          // Level 0: single boost read (presence + fast channel);
+          // RPM probe replaces it every 4th cycle.
+          uint64_t t0=nbt::app::monotonic_ms();
+          if(cycle%4==3){
+            int pr=probe(diag,bank_ecu(b),buf,&n);
+            res[b]=pr;
+            if(pr>0&&n>0) put(b,-1,dec_rpm_4000(
+              buf,n,nbt::app::monotonic_ms()));
+          } else {
+            nbt::app::Diag::Status st=rd_t(diag,bank_ecu(b),0x4205,
+                                           buf,&n,300);
+            res[b]=st==nbt::app::Diag::kOk?1:
+              (st==nbt::app::Diag::kTimeout||
+               st==nbt::app::Diag::kNoRoute)?-1:0;
+            if(st==nbt::app::Diag::kOk&&n>0){
+              Reading r=dec_boost_psi(buf,n,baro_buf[b],baro_n[b],
+                                      nbt::app::monotonic_ms());
+              if(r.valid) put(b,0,r); } }
+          stats.diag_reqs++; stats.diag_ms+=
+            nbt::app::monotonic_ms()-t0;
+          if(res[b]>0&&t-level_changed[b]>=30000){
+            level[b]=1; level_changed[b]=t;
+            nbt::app::log_info("dme %02x multi-did re-probe level 1",
+                               bank_ecu(b)); } }
       }
       for(int b=0;b<2;b++) if(probed[b]){
         bool other=probed[1-b]&&res[1-b]>0;
@@ -272,30 +398,34 @@ static void* poll_thread(void*){
       g_state.dme_presence[0]=det.presence[0];
       g_state.dme_presence[1]=det.presence[1];
       pthread_mutex_unlock(&g_mu);
-      for(int b=0;b<2;b++){
-        if(skip_bank[b]||(det.presence[b]==kDmeAbsent&&
-                          g_dme_mode!=kDmeTwin)){
-          skip_bank[b]=true;
-          if(det.presence[b]==kDmeAbsent||g_dme_mode==kDmeSingle){
-            Reading inv; inv.at_ms=t;
-            for(int ci=0;ci<10;ci++) put(b,ci,inv); }
-          continue; }
-        if(res[b]<=0) continue;  // probe missed: no channel reads this cycle
-        // FAST: boost absolute pressure; baro from cache (slow slot).
-        // First cycle has no baro yet: read it inline once.
-        if(baro_n[b]==0&&t-baro_try[b]>=5000&&(baro_try[b]=t,rd(diag,bank_ecu(b),0x4201,buf2,&n2,300))&&n2==2){
-          memcpy(baro_buf[b],buf2,2); baro_n[b]=2; }
-        if(rd(diag,bank_ecu(b),0x4205,buf,&n,300)){
-          Reading r=dec_boost_psi(buf,n,baro_buf[b],baro_n[b],
-                                  nbt::app::monotonic_ms());
-          if(r.valid) put(b,0,r); } }
-      // SLOW: two channels per cycle, round-robin (15 slots /
-      // 2 per cycle keeps every slow channel inside 3s freshness).
-      for(int sslot=0;sslot<2;sslot++){ const int*sl=kSlow[slow_idx%kSlowCount]; slow_idx++;
-        int b=sl[0],ci=sl[1]; uint16_t did=(uint16_t)sl[2]; int kind=sl[3];
+      for(int b=0;b<2;b++)
+        if(skip_bank[b]&&(det.presence[b]==kDmeAbsent||
+                          g_dme_mode==kDmeSingle)){
+          Reading inv; inv.at_ms=t;
+          for(int ci=0;ci<kChannelCount;ci++) put(b,ci,inv); }
+      // Trans/voltage live on other ECUs: one extra single read every
+      // 4th cycle, alternating (fresh_slow window covers the gap).
+      // In level-0 fallback the slow rotation covers them instead.
+      if(level[0]>0||level[1]>0){
+        if(cycle%8==0||cycle%8==4){
+          bool trans=cycle%8==0;
+          uint64_t t0=nbt::app::monotonic_ms();
+          if(rd(diag,trans?0x18:0x40,trans?0x6000:0xDAD6,buf,&n,500)){
+            Reading r=trans?dec_trans_temp(buf,n,
+                              nbt::app::monotonic_ms())
+                            :dec_voltage(buf,n,
+                              nbt::app::monotonic_ms());
+            if(r.valid) put(0,trans?99:98,r); }
+          stats.diag_reqs++; stats.diag_ms+=
+            nbt::app::monotonic_ms()-t0; }
+      } else {
+        const int*sl=kSlow[slow_idx%kSlowCount]; slow_idx++;
+        int b=sl[0],ci=sl[1]; uint16_t did=(uint16_t)sl[2];
+        int kind=sl[3];
         bool skip=skip_bank[b]&&kind!=6&&kind!=7;
         if(!skip){
           uint8_t ecu=kind==6?0x18:kind==7?0x40:bank_ecu(b);
+          uint64_t t0=nbt::app::monotonic_ms();
           if(rd(diag,ecu,did,buf,&n,500)){
             uint64_t done=nbt::app::monotonic_ms(); Reading r;
             switch(kind){
@@ -307,25 +437,38 @@ static void* poll_thread(void*){
               case 5: r=dec_lambda(buf,n,done); break;
               case 6: r=dec_trans_temp(buf,n,done); break;
               case 7: r=dec_voltage(buf,n,done); break;
-              default:  // baro cache refresh
+              default:
                 if(n==2){ memcpy(baro_buf[b],buf,2); baro_n[b]=2; }
                 r.valid=false; break; }
-            if(r.valid) put(b,ci,r); } } } }
-    if(car_ok&&t-last_cd>=100){ last_cd=t; poll_car_data(car,t); }
+            if(r.valid) put(b,ci,r); }
+          stats.diag_reqs++; stats.diag_ms+=
+            nbt::app::monotonic_ms()-t0; } }
+    }
+    if(car_ok&&t-last_cd>=50){ last_cd=t;
+      uint64_t t0=nbt::app::monotonic_ms();
+      poll_car_data(car,t);
+      stats.cd_calls++; stats.cd_ms+=nbt::app::monotonic_ms()-t0; }
     uint64_t elapsed=nbt::app::monotonic_ms()-t;
     stat_cycles++; stat_cycle_ms+=elapsed;
     if(elapsed>stat_max_ms) stat_max_ms=elapsed;
     if(t-stat_at>=5000&&stat_cycles>0){ stat_at=t;
       nbt::app::log_info("poll: %d cycles/5s avg %llums max %llums "
-        "(boost+rpm every cycle)",
+        "diag %d req avg %llums car-data avg %llums multi %d/%d "
+        "cd-rpm-changes %d",
         stat_cycles,(unsigned long long)(stat_cycle_ms/stat_cycles),
-        (unsigned long long)stat_max_ms);
-      stat_cycles=0; stat_cycle_ms=0; stat_max_ms=0; }
-    // Target ~10 Hz fast cycle; if the bridge is slower than that,
-    // run back-to-back (no extra sleep) instead of adding 120 ms.
-    if(diag_ok&&res[0]<=0&&res[1]<=0&&g_dme_mode!=kDmeSingle)
+        (unsigned long long)stat_max_ms,stats.diag_reqs,
+        (unsigned long long)(stats.diag_reqs?
+          stats.diag_ms/stats.diag_reqs:0),
+        (unsigned long long)(stats.cd_calls?
+          stats.cd_ms/stats.cd_calls:0),
+        level[0],level[1],g_cd_rpm_changes);
+      stat_cycles=0; stat_cycle_ms=0; stat_max_ms=0;
+      stats=PollStats(); g_cd_rpm_changes=0; }
+    // Target ~12 Hz; if the bridge is slower, run back-to-back.
+    if(diag_ok&&res[0]<=0&&res[1]<=0&&g_dme_mode!=kDmeSingle&&
+       !skip_bank[0]&&!skip_bank[1])
       usleep(500000);  // both DMEs silent: back off, don't hammer
-    else if(elapsed<100) usleep((useconds_t)(100-elapsed)*1000); }
+    else if(elapsed<80) usleep((useconds_t)(80-elapsed)*1000); }
   diag.cancel(); return NULL; }
 static const char* kVS="attribute vec2 p;varying vec2 v;void main(){v=p*0.5+0.5;gl_Position=vec4(p,0.,1.);}";
 static const char* kFS="precision mediump float;varying vec2 v;uniform sampler2D t;"

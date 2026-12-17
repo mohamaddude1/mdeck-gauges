@@ -116,6 +116,50 @@ inline bool fresh(const Reading&r,uint64_t now_ms){
   return r.valid&&(r.at_ms==0||now_ms<r.at_ms||now_ms-r.at_ms<=3000); }
 inline bool fresh_gear(const Gear&g,uint64_t now_ms){
   return g.valid&&(g.at_ms==0||now_ms<g.at_ms||now_ms-g.at_ms<=3000); }
+inline bool fresh_window(const Reading&r,uint64_t now_ms,uint64_t win_ms){
+  return r.valid&&(r.at_ms==0||now_ms<r.at_ms||now_ms-r.at_ms<=win_ms); }
+// Slow channels (temps/rail/lambda/...) refresh on a rotation, so a
+// 3 s window made them blink dark between refreshes (car video
+// 2026-12-17: oil/coolant dials alternating value / "--"). They get
+// an 8 s window: still grays out when the route really dies, no blink.
+inline bool fresh_slow(const Reading&r,uint64_t now_ms){
+  return fresh_window(r,now_ms,8000); }
+// Multi-DID read (UDS 22 with several identifiers in ONE request;
+// Manager policy classifies 22 with 1+ DIDs as read, request must
+// stay <=16 bytes for the MOST tunnel = at most 7 DIDs). One batched
+// request per ECU replaces 3-6 sequential single reads, each of which
+// cost ~80 ms of bridge/tunnel latency on the car (0.8.8 log:
+// 6 reads/cycle -> ~500 ms cycle). Response: 62 <did> <data> ...
+// Data lengths are fixed per DID (table below); len 0 = rest of the
+// answer (only for the last DID, e.g. the >=32-byte 4000 RPM block).
+struct DidSpec { uint16_t did; uint8_t len; };
+inline uint8_t did_data_len(uint16_t did){
+  switch(did){
+    case 0x4205: case 0x4201: case 0x4300: case 0x586F:
+    case 0x56D7: case 0x5889: case 0xDAD6: case 0x4A49: return 2;
+    case 0x5822: case 0x580F: case 0x6000: return 1;
+    default: return 0; } }
+// Parse a 62 multi-DID answer. On success offs[i]/lens[i] locate each
+// DID's data inside ans. Any mismatch (NRC, wrong DID, truncated,
+// trailing bytes after a fixed-length last DID) returns false so the
+// caller can fall back to single reads.
+inline bool parse_multi_did(const uint8_t*ans,size_t got,
+                            const DidSpec*specs,int count,
+                            size_t*offs,size_t*lens){
+  if(!ans||got<1||ans[0]!=0x62||count<1) return false;
+  size_t pos=1;
+  for(int i=0;i<count;i++){
+    if(pos+2>got) return false;
+    if(ans[pos]!=(uint8_t)(specs[i].did>>8)||
+       ans[pos+1]!=(uint8_t)specs[i].did) return false;
+    pos+=2; offs[i]=pos;
+    if(specs[i].len==0){  // rest of answer; must be last
+      if(i!=count-1||pos>=got) return false;
+      lens[i]=got-pos; pos=got;
+    } else {
+      if(pos+specs[i].len>got) return false;
+      lens[i]=specs[i].len; pos+=specs[i].len; } }
+  return pos==got; }
 enum Zone { kCold,kOk,kWarn,kDanger,kInvalid };
 struct Channel { const char*id; const char*label; const char*unit; uint16_t did;
   float lo,hi,warn_lo,warn_hi,danger_lo,danger_hi; int decimals; bool twin; };

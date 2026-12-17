@@ -476,4 +476,29 @@ int main(){
     static FB fo5; render_gauges(fo5,photo5,1,0,pk_on,ppk);
     CK(memcmp(fo4.px,fo5.px,sizeof fo4.px)==0);
     CK(kSingleRad==126); }  // single big dial radius
+    // Multi-DID batch parse (0.8.9/0.3.4): fixed lengths + rest block.
+  { DidSpec sp[3]={{0x4205,2},{0x5822,1},{0x4000,0}};
+    uint8_t ans[64]={0x62,0x42,0x05,0x64,0x00,0x58,0x22,164,
+                     0x40,0x00}; memset(ans+10,0,32);
+    ans[16]=0x19; ans[17]=0x10;  // rpm 6416 at block+6
+    size_t offs[3],lens[3];
+    CK(parse_multi_did(ans,42,sp,3,offs,lens));
+    CK(lens[0]==2&&lens[1]==1&&lens[2]==32);
+    CK(near(dec_boost_psi(ans+offs[0],lens[0],baro,2,1).value,
+            112*0.1450377f));
+    CK(near(dec_oil_temp(ans+offs[1],lens[1],1).value,104));
+    CK(near(dec_rpm_4000(ans+offs[2],lens[2],1).value,6416));
+    CK(!parse_multi_did(ans,41,sp,2,offs,lens));  // trailing bytes
+    uint8_t nrc[]={0x7F,0x22,0x31};
+    CK(!parse_multi_did(nrc,3,sp,3,offs,lens));
+    uint8_t wrong[]={0x62,0x42,0x06,0x64,0x00};
+    CK(!parse_multi_did(wrong,5,sp,1,offs,lens));
+    CK(!parse_multi_did(ans,4,sp,3,offs,lens));  // truncated
+    CK(did_data_len(0x4205)==2&&did_data_len(0x5822)==1&&
+       did_data_len(0x4000)==0); }
+  // Slow freshness: 8 s window, no blink between rotation refreshes.
+  { Reading sr; sr.valid=true; sr.value=85; sr.at_ms=1000;
+    CK(fresh_slow(sr,1000+3750));       // old 3 s window blinked here
+    CK(!fresh(sr,1000+3750));
+    CK(!fresh_slow(sr,1000+8001)); }    // really dead -> gray
   printf("%d/%d passed\n",total-fails,total); return fails?1:0; }

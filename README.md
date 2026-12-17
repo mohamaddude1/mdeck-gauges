@@ -1,4 +1,4 @@
-# MDeck Gauges 0.8.8
+# MDeck Gauges 0.8.9
 
 Live, read-only twin-dial gauges for NBT EVO (QNX 6.5, ARMv7) head
 units, built on the NBTFoundry SDK. A native QNX program (diagnostic

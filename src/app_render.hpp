@@ -91,8 +91,10 @@ inline void telemetry_col(FB&f,float x,const Channel&native,
                           const char*single_pill=NULL){
   Channel c=display_channel(native,set);
   Reading f1=nb1,f2=nb2;
-  if(!fresh(nb1,now_ms))f1.valid=false;
-  if(!fresh(nb2,now_ms))f2.valid=false;
+  // Slow-channel window: a 3 s window blinked oil/coolant dark
+  // between rotation refreshes (car video 2026-12-17).
+  if(!fresh_slow(nb1,now_ms))f1.valid=false;
+  if(!fresh_slow(nb2,now_ms))f2.valid=false;
   Reading b1=display_reading(native,f1,set);
   Reading b2=display_reading(native,f2,set);
   Reading pk1=display_reading(native,npk1,set);
