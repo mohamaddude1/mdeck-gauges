@@ -52,9 +52,13 @@ inline Reading dec_voltage(const uint8_t*p,size_t n,uint64_t t){ // BDC 0x40 DAD
 inline Reading dec_lambda(const uint8_t*p,size_t n,uint64_t t){ // 5889 raw*16/65536
   Reading r;r.at_ms=t; if(n!=2)return r; uint16_t v=u16be(p); r.raw=v;
   if(sentinel16(v))return r; r.value=v*16.0f/65536.0f; r.valid=r.value>0.4f&&r.value<2.0f; return r; }
-inline Reading dec_rpm_4000(const uint8_t*p,size_t n,uint64_t t){ // 4000 rpm@6 u16, B58-proven only
+inline Reading dec_rpm_4000(const uint8_t*p,size_t n,uint64_t t){ // 4000 rpm@6 u16/2 (0.5 rpm units)
+  // OwlDrive B58 layout is rpm@6/2 (docs/s63-did-capture.md). The /2
+  // was missing until 2026-12-17: Moe's car showed exactly 2x cluster
+  // RPM (idle 1377 vs cluster ~690, 63 km/h gear 4: 5248 vs ~2624).
+  // Raw cap is therefore 18000 (=9000 rpm), not 9000.
   Reading r;r.at_ms=t; if(n<32)return r; uint16_t v=u16be(p+6); r.raw=v;
-  if(sentinel16(v)||v>9000)return r; r.value=v; r.valid=true; return r; }
+  if(sentinel16(v)||v>18000)return r; r.value=v/2.0f; r.valid=true; return r; }
 // Speed/gear/RPM/temperatures: no DID route (DA2E selector conflicts
 // upstream); the proven route is iDrive car data (capability car-data,
 // --bridge-cds in release/package.args), as nf-gauges reads it:

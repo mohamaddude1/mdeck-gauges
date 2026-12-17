@@ -24,7 +24,12 @@ int main(){
   uint8_t voltbad[]={0x00,0x46}; CK(!dec_voltage(voltbad,2,1).valid);
   uint8_t lam[]={0x0D,0xC0}; CK(near(dec_lambda(lam,2,1).value,0.859f));
   uint8_t blk[32]={0}; blk[6]=0x19; blk[7]=0x10;
-  CK(near(dec_rpm_4000(blk,32,1).value,6416)); CK(!dec_rpm_4000(blk,16,1).valid);
+  CK(near(dec_rpm_4000(blk,32,1).value,3208));  // raw 6416 = 3208 rpm (u16/2)
+  CK(!dec_rpm_4000(blk,16,1).valid);
+  blk[6]=0x05; blk[7]=0x61;  // raw 1377: Moe idle 2026-12-17
+  CK(near(dec_rpm_4000(blk,32,1).value,688.5f));
+  blk[6]=0x38; blk[7]=0x40;  // raw 14400 = 7200 rpm, must stay valid
+  CK(near(dec_rpm_4000(blk,32,1).value,7200));
   CK(bank_ecu(0)==0x12&&bank_ecu(1)==0x13);
   State s=sim_gauges(); CK(s.bank[0].ch[0].value!=s.bank[1].ch[0].value || s.bank[0].rpm.value!=s.bank[1].rpm.value);
   Reading hot; hot.valid=true; hot.value=150; CK(zone_of(kChannels[1],hot)==kDanger);
@@ -480,14 +485,14 @@ int main(){
   { DidSpec sp[3]={{0x4205,2},{0x5822,1},{0x4000,0}};
     uint8_t ans[64]={0x62,0x42,0x05,0x64,0x00,0x58,0x22,164,
                      0x40,0x00}; memset(ans+10,0,32);
-    ans[16]=0x19; ans[17]=0x10;  // rpm 6416 at block+6
+    ans[16]=0x19; ans[17]=0x10;  // rpm raw 6416 (=3208 rpm) at block+6
     size_t offs[3],lens[3];
     CK(parse_multi_did(ans,42,sp,3,offs,lens));
     CK(lens[0]==2&&lens[1]==1&&lens[2]==32);
     CK(near(dec_boost_psi(ans+offs[0],lens[0],baro,2,1).value,
             112*0.1450377f));
     CK(near(dec_oil_temp(ans+offs[1],lens[1],1).value,104));
-    CK(near(dec_rpm_4000(ans+offs[2],lens[2],1).value,6416));
+    CK(near(dec_rpm_4000(ans+offs[2],lens[2],1).value,3208));
     CK(!parse_multi_did(ans,41,sp,2,offs,lens));  // trailing bytes
     uint8_t nrc[]={0x7F,0x22,0x31};
     CK(!parse_multi_did(nrc,3,sp,3,offs,lens));

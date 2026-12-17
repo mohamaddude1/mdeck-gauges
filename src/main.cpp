@@ -16,7 +16,7 @@
 #include <string.h>
 #include <unistd.h>
 using namespace mdeck;
-static const char* kVersion="0.8.9";
+static const char* kVersion="0.8.10";
 static State g_state; static pthread_mutex_t g_mu=PTHREAD_MUTEX_INITIALIZER;
 static volatile bool g_run=true; static int g_page=0;
 static Settings g_set;
