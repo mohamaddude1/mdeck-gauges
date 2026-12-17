@@ -240,6 +240,13 @@ inline bool effective_rpm(const State&s,uint64_t now_ms,float*out,bool*from_cd){
   if(fresh(s.cd_rpm,now_ms)){ *out=s.cd_rpm.value;
     if(from_cd)*from_cd=true; return true; }
   if(from_cd)*from_cd=false; return false; }
+// Fast RPM for the header: car-data (20 Hz thread) younger than
+// 500 ms beats diag RPM (refreshed 1-in-16 cycles as fallback).
+inline bool effective_rpm_fast(const State&s,uint64_t now_ms,float*out,
+                               bool*from_cd){
+  if(fresh_window(s.cd_rpm,now_ms,500)){ *out=s.cd_rpm.value;
+    if(from_cd)*from_cd=true; return true; }
+  return effective_rpm(s,now_ms,out,from_cd); }
 // Lamps from HIGHER bank rpm (never averaged); flash if either at shift point.
 inline int shift_lamps(float rpm,float shift_rpm,int total){
   if(rpm<shift_rpm-2500) return 0;

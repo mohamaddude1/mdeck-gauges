@@ -154,7 +154,7 @@ inline void car_data_strip(FB&f,const State&s,uint64_t now_ms,
   if(fresh(s.speed,now_ms)) snprintf(sp,sizeof sp,"%.0f",convert_speed(s.speed.value,set));
   else snprintf(sp,sizeof sp,"--");
   float rpm=0; bool rpm_cd=false;
-  if(effective_rpm(s,now_ms,&rpm,&rpm_cd)) snprintf(rp,sizeof rp,"%.0f",rpm);
+  if(effective_rpm_fast(s,now_ms,&rpm,&rpm_cd)) snprintf(rp,sizeof rp,"%.0f",rpm);
   else snprintf(rp,sizeof rp,"--");
   (void)rpm_cd;
   snprintf(b,sizeof b,"%s  \xC2\xB7  %s %s  \xC2\xB7  %s RPM",
@@ -165,21 +165,29 @@ inline void car_data_strip(FB&f,const State&s,uint64_t now_ms,
 // OPTIONS pill button (kOptionsBtn, shared with hit-testing) instead
 // of the old plain footer text with an invisible touch corner.
 inline void footer_gauges(FB&f,const Settings&set,int page,
-                          int press_x=-1,int press_y=-1){
+                          int press_x=-1,int press_y=-1,int focus_sel=-1){
   int pages=page_count(set), pos=page_position(set,page);
   for(int i=0;i<pages;i++){
     float cx=page_dot_cx(i,pages);
+    if(focus_sel==i) ring(f,cx,523.5f,13,3,kIceLite,0.98f);
     if(i==pos) rrect(f,cx-14,520,28,7,3.5f,kIceLite);
     else disc(f,cx,523.5f,3.6f,kFaint,0.55f); }
+  text(f,38,512,focus_sel>=0?"ROTATE SELECT  PUSH GO  TILT DOWN BACK"
+                            :"TILT UP: PAGE MENU",15,kFaint,2);
   bool pressed=press_x>=0&&rect_hit(kOptionsHit,press_x,press_y);
+  if(focus_sel==3) rrect(f,kOptionsBtn.x-4,kOptionsBtn.y-4,
+                         kOptionsBtn.w+8,kOptionsBtn.h+8,20,kIceLite,0.98f);
   rrect(f,kOptionsBtn.x,kOptionsBtn.y,kOptionsBtn.w,kOptionsBtn.h,17,
         pressed?kIce:kBorder,0.95f);
   rrect(f,kOptionsBtn.x+1,kOptionsBtn.y+1,kOptionsBtn.w-2,kOptionsBtn.h-2,
         16,pressed?kNavy:kFace,0.94f);
   text_c(f,kOptionsBtn.x+kOptionsBtn.w/2,kOptionsBtn.y+12,"OPTIONS",15,
          pressed?kWhite:kMuted,2); }
-inline void exit_button(FB&f,int press_x=-1,int press_y=-1){
+inline void exit_button(FB&f,int press_x=-1,int press_y=-1,
+                        bool focused=false){
   bool pressed=press_x>=0&&rect_hit(kExitHit,press_x,press_y);
+  if(focused) rrect(f,kExitBtn.x-4,kExitBtn.y-4,kExitBtn.w+8,
+                    kExitBtn.h+8,22,kIceLite,0.98f);
   rrect(f,kExitBtn.x,kExitBtn.y,kExitBtn.w,kExitBtn.h,19,pressed?kRed:kBorder,0.95f);
   rrect(f,kExitBtn.x+1,kExitBtn.y+1,kExitBtn.w-2,kExitBtn.h-2,18,pressed?Col{90,18,32}:kFace,0.94f);
   float cx=kExitBtn.x+24,cy=kExitBtn.y+kExitBtn.h/2;
@@ -187,9 +195,10 @@ inline void exit_button(FB&f,int press_x=-1,int press_y=-1){
   text(f,kExitBtn.x+42,kExitBtn.y+13,"EXIT",15,kMuted,2); }
 inline void render_gauges(FB&f,const State&s,int page,uint64_t now_ms,
                           const Settings&set,const Peaks&peaks,
-                          int press_x=-1,int press_y=-1){
+                          int press_x=-1,int press_y=-1,int focus_sel=-1){
   header(f,"MDECK GAUGES",s);
-  car_data_strip(f,s,now_ms,set); exit_button(f,press_x,press_y);
+  car_data_strip(f,s,now_ms,set);
+  exit_button(f,press_x,press_y,focus_sel==4);
   // p1 Engine boost/oil/coolant, p2 intake/oil-press/trans(single),
   // p3 Fuelling lambda/rail/voltage(single BDC). No custom page.
   static const int pages[3][3]={{0,1,2},{4,5,-1},{8,6,9}};
@@ -223,7 +232,7 @@ inline void render_gauges(FB&f,const State&s,int page,uint64_t now_ms,
         telemetry_col(f,x,kChannels[ci],s.bank[0].ch[ci],
                       s.bank[1].ch[ci],false,set,now_ms,
                       peaks.bank[0][ci],peaks.bank[1][ci]); } }
-  footer_gauges(f,set,pgnum,press_x,press_y); }
+  footer_gauges(f,set,pgnum,press_x,press_y,focus_sel); }
 inline void render_gauges(FB&f,const State&s,int page,uint64_t now_ms,
                           const Settings&set,int press_x=-1,int press_y=-1){
   Peaks none; render_gauges(f,s,page,now_ms,set,none,press_x,press_y); }

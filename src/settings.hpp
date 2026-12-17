@@ -470,4 +470,70 @@ inline void gauges_status_text(char*out,size_t n,const State&s,int page,
   else
     snprintf(out,n,"Gauges no data page%d",pg); }
 
+// ---- page-aware polling table (page-poll build) ----
+// Only the DIDs shown on the visible page are polled (2026-12-17:
+// "more updates per second, only on the pages that are showing
+// value"). Pages: 0 Engine boost/oil-temp/coolant (twin), 1
+// Drivetrain intake (twin) + oil-press (DME1 single sensor) + trans
+// (EGS extra), 2 Fuelling lambda/rail (twin) + voltage (BDC extra).
+// Header gear/speed/RPM are car-data on their own 20 Hz thread.
+// kind: 0 boost 1 oiltemp 2 coolant 3 intake 4 oilpress 5 rail
+//       6 lambda 7 baro-cache 8 rpm-4000 (fallback/presence, 1/16)
+struct PageDid { uint16_t did; int ci; int kind; };
+inline int gauges_page_batch(int page,int bank,int level,uint64_t cycle,
+                             bool baro_known,PageDid*out){
+  int n=0;
+  #define PADD(did_,ci_,kind_) do{ out[n].did=(did_); out[n].ci=(ci_); \
+    out[n].kind=(kind_); n++; }while(0)
+  page=((page%3)+3)%3;
+  if(cycle%16==15){  // diag RPM fallback + presence, primary rides along
+    if(page==0) PADD(0x4205,0,0);
+    else if(page==1){ if(bank==0) PADD(0x586F,5,4); else PADD(0x580F,4,3); }
+    else PADD(0x5889,8,6);
+    PADD(0x4000,-1,8);
+    return n; }
+  if(page==0){
+    PADD(0x4205,0,0); PADD(0x5822,1,1);
+    if(level>=2){ PADD(0x4300,2,2);
+      if(!baro_known||cycle%16==0) PADD(0x4201,0,7); }
+  } else if(page==1){
+    if(bank==0){ PADD(0x586F,5,4); if(level>=2) PADD(0x580F,4,3); }
+    else PADD(0x580F,4,3);
+  } else {
+    PADD(0x5889,8,6); if(level>=2) PADD(0x56D7,6,5);
+  }
+  #undef PADD
+  return n; }
+// Extra-ECU single read for the visible page: 0 none, 1 trans (EGS,
+// page 1), 2 voltage (BDC, page 2). Every 8th cycle (~0.7 Hz at the
+// ~185 ms twin cycle; fresh_slow 8 s window covers it, no blink).
+inline int gauges_page_extra(int page,uint64_t cycle){
+  if(cycle%8!=0) return 0;
+  page=((page%3)+3)%3;
+  return page==1?1:(page==2?2:0); }
+// Level-0 fallback (multi-DID rejected): rotate single reads through
+// the visible page's DIDs, one per bank per cycle, so every shown
+// value still refreshes every 2-3 cycles at the same 2 req/cycle.
+inline PageDid gauges_page_single(int page,int bank,uint64_t cycle,
+                                  bool baro_known){
+  PageDid items[4];
+  int n=gauges_page_batch(page,bank,2,cycle%16==15?0:cycle,baro_known,items);
+  if(cycle%16==15){ PageDid r={0x4000,-1,8}; return r; }
+  return items[cycle%(uint64_t)n]; }
+// ---- controller focus: page menu (tilt up) ----
+// Items: 0..2 pages, 3 OPTIONS, 4 EXIT. Tilt up focuses, rotate /
+// tilt left-right selects, push activates, tilt down / Back returns
+// to the page body without exiting. Every visible footer/header
+// button is reachable this way; OPTION and Menu keys still work.
+struct PageFocus { bool active; int sel;
+  PageFocus():active(false),sel(0){} };
+static const int kFocusItems=5;  // 3 pages + OPTIONS + EXIT
+inline void focus_open(PageFocus&f,int page){
+  f.active=true; f.sel=((page%3)+3)%3; }
+inline void focus_move(PageFocus&f,int detents){
+  if(!f.active) return;
+  int s=f.sel+detents;
+  if(s<0)s=0; if(s>=kFocusItems)s=kFocusItems-1;  // clamp, tab-bar style
+  f.sel=s; }
+
 } // namespace mdeck

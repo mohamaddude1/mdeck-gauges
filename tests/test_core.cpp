@@ -506,4 +506,42 @@ int main(){
     CK(fresh_slow(sr,1000+3750));       // old 3 s window blinked here
     CK(!fresh(sr,1000+3750));
     CK(!fresh_slow(sr,1000+8001)); }    // really dead -> gray
+  // Page-aware polling (0.8.11): only shown-page DIDs per batch.
+  { PageDid it[4];
+    int n=gauges_page_batch(0,0,2,1,true,it);
+    CK(n==3&&it[0].did==0x4205&&it[1].did==0x5822&&it[2].did==0x4300);
+    n=gauges_page_batch(0,1,2,0,false,it);  // baro slot until known
+    CK(n==4&&it[3].kind==7);
+    n=gauges_page_batch(1,0,2,1,true,it);  // oil-press DME1 + intake
+    CK(n==2&&it[0].did==0x586F&&it[1].did==0x580F);
+    n=gauges_page_batch(1,1,2,1,true,it);  // bank2: intake only, no 586F
+    CK(n==1&&it[0].did==0x580F);
+    n=gauges_page_batch(2,0,2,1,true,it);  // lambda + rail
+    CK(n==2&&it[0].did==0x5889&&it[1].did==0x56D7);
+    n=gauges_page_batch(2,0,1,1,true,it);  // core level drops rail
+    CK(n==1&&it[0].did==0x5889);
+    n=gauges_page_batch(0,0,2,15,true,it); // 1/16 diag RPM fallback
+    CK(n==2&&it[0].did==0x4205&&it[1].did==0x4000);
+    CK(gauges_page_extra(0,8)==0);         // engine page: no extra ECU
+    CK(gauges_page_extra(1,8)==1);         // trans on drivetrain page
+    CK(gauges_page_extra(2,8)==2);         // voltage on fuelling page
+    CK(gauges_page_extra(1,9)==0);
+    // Level-0 rotation stays on the visible page.
+    CK(gauges_page_single(2,0,1,true).did==0x56D7);
+    CK(gauges_page_single(1,1,2,true).did==0x580F);
+    CK(gauges_page_single(0,0,15,true).did==0x4000); }
+  // Controller page-menu focus: open on current page, clamp, items.
+  { PageFocus f; CK(!f.active);
+    focus_open(f,1); CK(f.active&&f.sel==1);
+    focus_move(f,1); CK(f.sel==2);
+    focus_move(f,5); CK(f.sel==4);         // EXIT, clamped
+    focus_move(f,-9); CK(f.sel==0);
+    f.active=false; focus_move(f,1); CK(f.sel==0); }  // inert unfocused
+  // Fast RPM: fresh car-data beats diag; stale car-data -> diag.
+  { State st; float out=0; bool cd=false;
+    st.bank[0].rpm.valid=true; st.bank[0].rpm.value=3000;
+    st.bank[0].rpm.at_ms=1000;
+    st.cd_rpm.valid=true; st.cd_rpm.value=3100; st.cd_rpm.at_ms=1400;
+    CK(effective_rpm_fast(st,1500,&out,&cd)&&cd&&near(out,3100));
+    CK(effective_rpm_fast(st,2500,&out,&cd)&&!cd&&near(out,3000)); }
   printf("%d/%d passed\n",total-fails,total); return fails?1:0; }

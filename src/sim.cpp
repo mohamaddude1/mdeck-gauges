@@ -81,4 +81,11 @@ int main(int argc,char**argv){ const char*out=argc>1?argv[1]:"."; char p[512];
     Settings sm; MenuState mm; menu_open(mm); mm.sel=1;
     render_settings(fb,single,sm,mm,0);
     snprintf(p,sizeof p,"%s/gauges-settings-dme.ppm",out); write_ppm(p); }
+  // Controller page-menu focus: page 2 dot, then OPTIONS, then EXIT.
+  render_gauges(fb,s,0,0,Settings(),pk,-1,-1,1);
+  snprintf(p,sizeof p,"%s/gauges-focus-page.ppm",out); write_ppm(p);
+  render_gauges(fb,s,0,0,Settings(),pk,-1,-1,3);
+  snprintf(p,sizeof p,"%s/gauges-focus-options.ppm",out); write_ppm(p);
+  render_gauges(fb,s,0,0,Settings(),pk,-1,-1,4);
+  snprintf(p,sizeof p,"%s/gauges-focus-exit.ppm",out); write_ppm(p);
   return 0; }
