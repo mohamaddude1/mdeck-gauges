@@ -544,4 +544,23 @@ int main(){
     st.cd_rpm.valid=true; st.cd_rpm.value=3100; st.cd_rpm.at_ms=1400;
     CK(effective_rpm_fast(st,1500,&out,&cd)&&cd&&near(out,3100));
     CK(effective_rpm_fast(st,2500,&out,&cd)&&!cd&&near(out,3000)); }
+
+  // CritDamp step response: monotonic, no overshoot, fast settle.
+  { CritDamp cd; CK(near(cd.update(0,true,0,80),0));  // first snaps
+    float prev=0; bool mono=true,over=false;
+    for(uint64_t t=16;t<=400;t+=16){ float x=cd.update(20,true,t,80);
+      if(x<prev-0.001f)mono=false; if(x>20.001f)over=true; prev=x; }
+    CK(mono&&!over); CK(prev>19.9f);          // settled by 400 ms
+    CritDamp cd2; cd2.update(0,true,0,80);
+    CK(cd2.update(20,true,100,80)>14);        // ~71% in 100 ms, no lag
+    CK(cd2.update(20,true,116,80)<20);        // still easing, not a jump
+    // Reversal mid-flight: no overshoot past the new target.
+    CritDamp cd3; cd3.update(0,true,0,80); cd3.update(20,true,50,80);
+    float mn=99; for(uint64_t t=66;t<=600;t+=16){
+      float x=cd3.update(5,true,t,80); if(x<mn)mn=x; }
+    CK(mn>=4.999f);
+    // Invalid resets; >1 s gap snaps (page/menu switch).
+    CritDamp cd4; cd4.update(10,true,0,80);
+    cd4.update(10,false,16,80); CK(near(cd4.update(3,true,32,80),3));
+    CK(near(cd4.update(9,true,5000,80),9)); }
   printf("%d/%d passed\n",total-fails,total); return fails?1:0; }

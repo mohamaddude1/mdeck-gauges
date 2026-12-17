@@ -7,6 +7,30 @@ namespace mdeck {
 // Bank 1 (R 0x12) / Bank 2 (L 0x13) circular-dial pair with the delta
 // pill underneath and no centre comparison bar. Banks are never
 // averaged or merged. Amber/red only at thresholds.
+
+// Display smoothing state (main thread only): one CritDamp per drawn
+// value. apply() returns the State to draw; peaks stay raw (separate
+// Peaks snapshot) so peak ticks/readouts react the sample they land.
+struct GaugesSmooth {
+  CritDamp bank[2][10], bank_rpm[2], trans, voltage, cd_rpm, speed;
+  State apply(const State&raw,uint64_t now){
+    State d=raw;
+    static const float tau[10]={80,300,300,300,180,100,140,140,100,200};
+    for(int b=0;b<2;b++){
+      for(int i=0;i<10;i++)
+        d.bank[b].ch[i]=smooth_reading(bank[b][i],raw.bank[b].ch[i],
+                                       fresh_slow(raw.bank[b].ch[i],now),
+                                       now,tau[i]);
+      d.bank[b].rpm=smooth_reading(bank_rpm[b],raw.bank[b].rpm,
+                                   fresh(raw.bank[b].rpm,now),now,70); }
+    d.trans=smooth_reading(trans,raw.trans,fresh_slow(raw.trans,now),now,300);
+    d.voltage=smooth_reading(voltage,raw.voltage,
+                             fresh_slow(raw.voltage,now),now,200);
+    d.cd_rpm=smooth_reading(cd_rpm,raw.cd_rpm,
+                            fresh_window(raw.cd_rpm,now,500),now,70);
+    d.speed=smooth_reading(speed,raw.speed,fresh(raw.speed,now),now,90);
+    return d; } };
+
 inline float frac_of(const Channel&c,const Reading&r){
   return r.valid?dial_frac(c,r.value):0; }  // same ratio fn as needle/arc
 // Delta pill alert level: 0 slate, 1 amber, 2 crimson. Split alone
@@ -47,8 +71,10 @@ inline void dash_dial(FB&f,float cx,float cy,float rad,const Channel&c,
   ring(f,cx,cy,rad+13,5,Col{58,68,82},0.95f);   // thicker machined bezel
   ring(f,cx,cy,rad+10,4,Col{30,37,47},1.0f);
   disc(f,cx,cy,rad+10,Col{13,17,23},1.0f);
-  // subtle radial face shading
-  for(int i=5;i>0;i--) disc(f,cx,cy,rad+10-i*16,Col{16,21,28},0.10f);
+  // subtle radial face shading (2 layers; 5 alpha discs over the
+  // full dial face were a measurable slice of frame time)
+  disc(f,cx,cy,rad-6,Col{16,21,28},0.14f);
+  disc(f,cx,cy,rad-38,Col{16,21,28},0.14f);
   Channel dc=c; dc.unit=""; dial(f,cx,cy,rad,dc,r,54," ");
   // Value at 54, auto-shrunk to 36 when it would crowd the ticks
   // (4-digit rail psi 3046/5500 is 124px wide at 54, half-width 62
@@ -142,8 +168,7 @@ inline void telemetry_col(FB&f,float x,const Channel&native,
       snprintf(b,sizeof b,"PK %s",pv);
       text_c(f,cx+kPairHalf,kPanelY+408,b,15,kIceLite,2); } } }
 // Car-data strip in the free header space: gear/speed/RPM/temperatures
-// from iDrive car data (speed unit unconfirmed, labelled km/h, raw
-// logged in main). RPM here is effective_rpm: twin-DME diag primary,
+// from iDrive car data (speed km/h confirmed by Moe 2026-12-17). RPM here is effective_rpm: twin-DME diag primary,
 // car-data fallback. Temperatures are the single car-data pair, never
 // copied into either bank row.
 inline void car_data_strip(FB&f,const State&s,uint64_t now_ms,

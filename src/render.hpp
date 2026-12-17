@@ -49,30 +49,87 @@ inline void paint_bg(FB&f){
   memcpy(f.px,bg.px,sizeof f.px); }
 
 // ---- primitives ----
+// Fast span fill: interior pixels at full alpha, exact AA only on
+// the 1-2 edge pixels per row. The old per-pixel sqrtf over the
+// whole bounding box cost ~28 ms/frame for Gauges on the host (more
+// on the head unit) and, with the fixed 40 ms sleep, capped the
+// dials near 10 fps -- the choppiness Moe saw. Same shapes/AA.
+inline void span(FB&f,int y,int x0,int x1,Col c,float a){
+  if(y<0||y>=FB::H||a<=0) return;
+  if(x0<0)x0=0; if(x1>=FB::W)x1=FB::W-1;
+  if(a>=1){ for(int x=x0;x<=x1;x++){
+    f.px[y][x][0]=c.r; f.px[y][x][1]=c.g; f.px[y][x][2]=c.b; } }
+  else { float ia=1-a; uint8_t*row=f.px[y][0];
+    for(int x=x0;x<=x1;x++){ uint8_t*q=row+x*3;
+      q[0]=(uint8_t)(q[0]*ia+c.r*a); q[1]=(uint8_t)(q[1]*ia+c.g*a);
+      q[2]=(uint8_t)(q[2]*ia+c.b*a); } } }
 inline void disc(FB&f,float cx,float cy,float rad,Col c,float a=1){
   if(!(rad>0)||rad>400||!(cx==cx)||!(cy==cy)) return;  // geometry guard
-  for(int y=(int)(cy-rad-1);y<=cy+rad+1;y++)
-    for(int x=(int)(cx-rad-1);x<=cx+rad+1;x++){
-      float d=sqrtf((x-cx)*(x-cx)+(y-cy)*(y-cy));
-      f.blend(x,y,(rad-d+0.5f)*a,c.r,c.g,c.b); } }
+  for(int y=(int)(cy-rad-1);y<=cy+rad+1;y++){
+    float dy=y-cy; if(dy>rad+0.5f||dy<-rad-0.5f) continue;
+    float half=sqrtf((rad+0.5f)*(rad+0.5f)-dy*dy);
+    int x0=(int)ceilf(cx-half), x1=(int)floorf(cx+half);
+    float ri=rad-0.5f;
+    if(ri>0&&dy<ri&&dy>-ri){
+      float hi=sqrtf(ri*ri-dy*dy);
+      int ix0=(int)ceilf(cx-hi), ix1=(int)floorf(cx+hi);
+      span(f,y,ix0,ix1,c,a);
+      for(int x=x0;x<ix0;x++){ float d=sqrtf((x-cx)*(x-cx)+dy*dy);
+        f.blend(x,y,(rad-d+0.5f)*a,c.r,c.g,c.b); }
+      for(int x=ix1+1;x<=x1;x++){ float d=sqrtf((x-cx)*(x-cx)+dy*dy);
+        f.blend(x,y,(rad-d+0.5f)*a,c.r,c.g,c.b); }
+    } else for(int x=x0;x<=x1;x++){
+      float d=sqrtf((x-cx)*(x-cx)+dy*dy);
+      f.blend(x,y,(rad-d+0.5f)*a,c.r,c.g,c.b); } } }
 inline void ring(FB&f,float cx,float cy,float rad,float w,Col c,float a=1){
-  for(int y=(int)(cy-rad-w);y<=cy+rad+w;y++)
-    for(int x=(int)(cx-rad-w);x<=cx+rad+w;x++){
-      float d=fabsf(sqrtf((x-cx)*(x-cx)+(y-cy)*(y-cy))-rad);
-      f.blend(x,y,(w/2-d+0.5f)*a,c.r,c.g,c.b); } }
+  if(!(rad>0)||rad>400||!(cx==cx)||!(cy==cy)) return;
+  float ro=rad+w/2, ri=rad-w/2;
+  for(int y=(int)(cy-ro-1);y<=cy+ro+1;y++){
+    float dy=y-cy; if(dy>ro+0.5f||dy<-ro-0.5f) continue;
+    float half=sqrtf((ro+0.5f)*(ro+0.5f)-dy*dy);
+    int x0=(int)ceilf(cx-half), x1=(int)floorf(cx+half);
+    // Interior band where AA alpha is full: ri+0.5 <= d <= ro-0.5.
+    float fo=ro-0.5f, fi=ri+0.5f;
+    if(fo>0&&dy<fo&&dy>-fo){
+      float ho=sqrtf(fo*fo-dy*dy);
+      int ox0=(int)ceilf(cx-ho), ox1=(int)floorf(cx+ho);
+      if(fi>0&&dy<fi&&dy>-fi){
+        float hii=sqrtf(fi*fi-dy*dy);
+        int ix0=(int)floorf(cx-hii), ix1=(int)ceilf(cx+hii);
+        span(f,y,ox0,ix0,c,a); span(f,y,ix1,ox1,c,a);
+        for(int x=x0;x<ox0;x++){ float d=fabsf(sqrtf((x-cx)*(x-cx)+dy*dy)-rad);
+          f.blend(x,y,(w/2-d+0.5f)*a,c.r,c.g,c.b); }
+        int ib0=(int)floorf(cx-fi-1.5f), ib1=(int)ceilf(cx+fi+1.5f);
+        for(int x=ix0+1;x<=ib0;x++){ float d=fabsf(sqrtf((x-cx)*(x-cx)+dy*dy)-rad);
+          f.blend(x,y,(w/2-d+0.5f)*a,c.r,c.g,c.b); }
+        for(int x=ib1;x<ix1;x++){ float d=fabsf(sqrtf((x-cx)*(x-cx)+dy*dy)-rad);
+          f.blend(x,y,(w/2-d+0.5f)*a,c.r,c.g,c.b); }
+        for(int x=ox1+1;x<=x1;x++){ float d=fabsf(sqrtf((x-cx)*(x-cx)+dy*dy)-rad);
+          f.blend(x,y,(w/2-d+0.5f)*a,c.r,c.g,c.b); }
+      } else {
+        span(f,y,ox0,ox1,c,a);
+        for(int x=x0;x<ox0;x++){ float d=fabsf(sqrtf((x-cx)*(x-cx)+dy*dy)-rad);
+          f.blend(x,y,(w/2-d+0.5f)*a,c.r,c.g,c.b); }
+        for(int x=ox1+1;x<=x1;x++){ float d=fabsf(sqrtf((x-cx)*(x-cx)+dy*dy)-rad);
+          f.blend(x,y,(w/2-d+0.5f)*a,c.r,c.g,c.b); } }
+    } else for(int x=x0;x<=x1;x++){
+      float d=fabsf(sqrtf((x-cx)*(x-cx)+dy*dy)-rad);
+      f.blend(x,y,(w/2-d+0.5f)*a,c.r,c.g,c.b); } } }
 inline void arc(FB&f,float cx,float cy,float rad,float w,float a0,float a1,
                 Col c,float alpha=1){
   if(!(rad>0)||rad>400||!(a0==a0)||!(a1==a1)) return;
-  int steps=(int)(fabsf(a1-a0)*rad/1.5f)+8; if(steps>2000)steps=2000;
+  float stp=w*0.35f; if(stp<1.5f)stp=1.5f;
+  int steps=(int)(fabsf(a1-a0)*rad/stp)+8; if(steps>2000)steps=2000;
   for(int i=0;i<=steps;i++){ float a=a0+(a1-a0)*i/steps;
     disc(f,cx+rad*cosf(a),cy+rad*sinf(a),w/2,c,alpha); } }
 inline void line(FB&f,float x0,float y0,float x1,float y1,float w,Col c,
                  float a=1){
-  float len=sqrtf((x1-x0)*(x1-x0)+(y1-y0)*(y1-y0)); int s=(int)(len*2)+1;
+  float len=sqrtf((x1-x0)*(x1-x0)+(y1-y0)*(y1-y0));
+  float stp=w*0.35f; if(stp<0.8f)stp=0.8f; int s=(int)(len/stp)+1;
   for(int i=0;i<=s;i++)
     disc(f,x0+(x1-x0)*i/s,y0+(y1-y0)*i/s,w/2,c,a); }
 inline void rect(FB&f,int x,int y,int w,int h,Col c,float a=1){
-  for(int j=y;j<y+h;j++)for(int i=x;i<x+w;i++)f.blend(i,j,a,c.r,c.g,c.b); }
+  for(int j=y;j<y+h;j++) span(f,j,x,x+w-1,c,a); }
 // Rounded rect, scanline spans. Two-colour form lerps top->bottom.
 inline void rrect(FB&f,float x,float y,float w,float h,float r,
                   Col c0,Col c1,float a=1){
@@ -81,7 +138,7 @@ inline void rrect(FB&f,float x,float y,float w,float h,float r,
     if(cy<y+r){ float dy=y+r-cy; inset=r-sqrtf(r*r-dy*dy); }
     else if(cy>y+h-r){ float dy=cy-(y+h-r); inset=r-sqrtf(r*r-dy*dy); }
     Col c=lerp_col(c0,c1,h>1?(j-y)/(h-1):0);
-    for(int i=(int)(x+inset);i<x+w-inset;i++) f.blend(i,j,a,c.r,c.g,c.b); } }
+    span(f,j,(int)(x+inset),(int)ceilf(x+w-inset)-1,c,a); } }
 inline void rrect(FB&f,float x,float y,float w,float h,float r,Col c,
                   float a=1){ rrect(f,x,y,w,h,r,c,c,a); }
 // Rounded-rect outline (for the shift flash frame).

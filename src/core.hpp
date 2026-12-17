@@ -64,8 +64,7 @@ inline Reading dec_rpm_4000(const uint8_t*p,size_t n,uint64_t t){ // 4000 rpm@6 
 // --bridge-cds in release/package.args), as nf-gauges reads it:
 //   engine.RPMSpeed      {"RPMSpeed":%hu}
 //   engine.temperature   {"temperature":{"engine":%d,"oil":%d}}
-//   driving.speedActual  {"speedActual":%hu}  (unit unconfirmed: shown
-//                                              as km/h, raw logged)
+//   driving.speedActual  {"speedActual":%hu}  (km/h, confirmed by Moe 2026-12-17)
 //   driving.gear         {"gear":%d}  1=N 2=R 3=P 5..12 = gear 1..8
 //   driving.mode         {"mode":%d}  (raw logged, not interpreted)
 // iDrive passes the field's highest number when a value is unavailable
@@ -128,6 +127,42 @@ inline bool fresh_window(const Reading&r,uint64_t now_ms,uint64_t win_ms){
 // an 8 s window: still grays out when the route really dies, no blink.
 inline bool fresh_slow(const Reading&r,uint64_t now_ms){
   return fresh_window(r,now_ms,8000); }
+// Critically-damped display smoothing (Moe 2026-12-17: blue dials
+// should move smoother). Data lands at ~5 Hz (diag) / 20 Hz
+// (car-data); the render loop interpolates between samples at frame
+// rate with a critically-damped spring (omega = 2/tau): fast attack,
+// no overshoot (crossing the target snaps and zeroes velocity), no
+// laggy float. tau 70-90 ms for RPM/boost/speed (~95% of a step in
+// ~150 ms), 300 ms for temperatures. Raw values still drive peaks,
+// shift lamps/flash and launch timing -- only the drawn dial/number
+// is smoothed. First valid sample, a >1 s gap (page/menu switch) or
+// an invalid reading snaps/resets, never animates from stale data.
+struct CritDamp { float x,v; bool init; uint64_t last;
+  CritDamp():x(0),v(0),init(false),last(0){}
+  void reset(){ init=false; v=0; }
+  float update(float target,bool valid,uint64_t now,float tau_ms){
+    if(!valid||!(target==target)){ reset(); return target; }
+    if(!init||now<last||now-last>1000){
+      x=target; v=0; init=true; last=now; return x; }
+    float dt=(now-last)/1000.0f; last=now;
+    if(dt<=0) return x; if(dt>0.1f) dt=0.1f;
+    float om=2.0f/(tau_ms/1000.0f);
+    int steps=(int)(dt/0.004f)+1; float h=dt/steps;
+    for(int i=0;i<steps;i++){
+      float prev=x;
+      float acc=om*om*(target-x)-2.0f*om*v;
+      v+=acc*h; x+=v*h;
+      if((prev-target)*(x-target)<0){ x=target; v=0; break; } }
+    float eps=fabsf(target)*0.0005f; if(eps<0.001f)eps=0.001f;
+    if(fabsf(target-x)<eps&&fabsf(v)<eps*om){ x=target; v=0; }
+    return x; } };
+inline Reading smooth_reading(CritDamp&cd,const Reading&raw,
+                              bool use,uint64_t now,float tau_ms){
+  Reading r=raw;
+  if(use&&raw.valid) r.value=cd.update(raw.value,true,now,tau_ms);
+  else cd.reset();
+  return r; }
+
 // Multi-DID read (UDS 22 with several identifiers in ONE request;
 // Manager policy classifies 22 with 1+ DIDs as read, request must
 // stay <=16 bytes for the MOST tunnel = at most 7 DIDs). One batched

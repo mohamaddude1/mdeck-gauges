@@ -16,7 +16,7 @@
 #include <string.h>
 #include <unistd.h>
 using namespace mdeck;
-static const char* kVersion="0.8.11";
+static const char* kVersion="0.8.12";
 static State g_state; static pthread_mutex_t g_mu=PTHREAD_MUTEX_INITIALIZER;
 static volatile bool g_run=true;
 static volatile int g_page=0;  // main writes, diag poll thread reads
@@ -533,8 +533,11 @@ int main(int argc,char**argv){
   if(lc.controller_fd()<0)
     nbt::app::log_info("WARNING controller unavailable: controller_fd=-1 "
       "caps=%s (controller is required in package.args)",lc.bridge_caps());
+  GaugesSmooth smooth; uint64_t frame_stat_at=0; int frame_count=0;
+  uint64_t frame_ms_sum=0;
   while(!lc.stopping()){
-    uint64_t now=nbt::app::monotonic_ms();
+    uint64_t frame_start=nbt::app::monotonic_ms();
+    uint64_t now=frame_start;
     nbt::app::HostEvent ev; while(video.poll_event(&ev)){
       if(ev.type==nbt::app::HostEvent::kClose) exit_app("host close");
       if(ev.type==nbt::app::HostEvent::kKeyDown && (ev.key=='o'||ev.key=='O')){
@@ -553,9 +556,10 @@ int main(int argc,char**argv){
     pthread_mutex_unlock(&g_mu);
     g_menu_open_poll=g_menu.open;
     if(g_menu.open) render_settings(fb,snap,g_set,g_menu,now);
-    else render_gauges(fb,snap,g_page,now,g_set,peaks_snap,
+    else { State disp=smooth.apply(snap,now);
+      render_gauges(fb,disp,g_page,now,g_set,peaks_snap,
                        g_press_x,g_press_y,
-                       g_focus.active?g_focus.sel:-1);
+                       g_focus.active?g_focus.sel:-1); }
     glViewport(0,0,video.window_width(),video.window_height());
     glTexImage2D(GL_TEXTURE_2D,0,GL_RGB,FB::W,FB::H,0,GL_RGB,GL_UNSIGNED_BYTE,fb.px);
     float quad[]={-1,-1,1,-1,-1,1,1,1};
@@ -574,7 +578,16 @@ int main(int argc,char**argv){
       int n=live_apply_diff(g_live_prev,cur);
       nbt::app::log_info("live-settings changed: %d key(s) applied live",n);
       g_live_prev=cur; live_baseline_save(cur); }
-    usleep(40000); }  // ~25fps: data is 10Hz, less CPU/GL heat
+    // 60 fps deadline pacing: sleep only the frame remainder.
+    // (Was a fixed 40 ms sleep AFTER rendering: period was
+    // render+40 ms, ~10-15 fps on the head unit -- choppy dials.)
+    { uint64_t el=nbt::app::monotonic_ms()-frame_start;
+      frame_count++; frame_ms_sum+=el;
+      if(frame_start-frame_stat_at>=5000&&frame_count>0){
+        nbt::app::log_info("frame: %d frames/5s avg %llums (60fps target)",
+          frame_count,(unsigned long long)(frame_ms_sum/frame_count));
+        frame_stat_at=frame_start; frame_count=0; frame_ms_sum=0; }
+      if(el<16) usleep((useconds_t)(16-el)*1000); } }
   g_run=false;
   if(have_th){  // poll thread may sit in a diag read for seconds:
     // keep the heartbeat up so the manager does not kill shutdown
