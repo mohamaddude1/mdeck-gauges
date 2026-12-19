@@ -16,7 +16,7 @@
 #include <string.h>
 #include <unistd.h>
 using namespace mdeck;
-static const char* kVersion="0.8.12";
+static const char* kVersion="0.8.14";
 static State g_state; static pthread_mutex_t g_mu=PTHREAD_MUTEX_INITIALIZER;
 static volatile bool g_run=true;
 static volatile int g_page=0;  // main writes, diag poll thread reads
@@ -265,7 +265,7 @@ static void poll_car_data(nbt::app::CarData&car,uint64_t t){
 // the floor: a twin page needs 2 requests (one per bank), so the
 // ceiling is ~5.5 Hz for diag dials. Page-aware batches drop the
 // extra-ECU read on pages that do not show it and drop the RPM-4000
-// cycle to 1-in-16 (header RPM is car-data, own 20 Hz thread), for
+// cycle to 1-in-16 (header RPM is car-data, own 10 Hz thread), for
 // ~185 ms / ~5.4 Hz twin, ~95 ms / ~10 Hz single-DME. Peaks now
 // only accumulate while their page is shown.
 // Multi-DID downgrade full -> core -> single rotation and 30 s
@@ -328,7 +328,7 @@ static void apply_single(int bank,const PageDid&it,const uint8_t*buf,
     default: r=dec_rpm_4000(buf,n,done); break; }
   if(r.valid) put(bank,it.ci,r); }
 
-// Car-data on its own thread at 20 Hz: file-backed cheap reads
+// Car-data on its own thread at 10 Hz: file-backed cheap reads
 // (SDK: "poll it from the main loop"), ~1 ms in the car log. This
 // decouples header RPM/speed/gear from the ~185 ms diag cycle;
 // render runs ~25 fps and now sees fresh car-data most frames.
@@ -336,13 +336,13 @@ static void* car_data_thread(void*){
   nbt::app::CarData car; const bool car_ok=car.init();
   pthread_mutex_lock(&g_mu); g_state.car_data_ok=car_ok;
   pthread_mutex_unlock(&g_mu);
-  nbt::app::log_info("mdeck-gauges car-data %s (20 Hz thread)",
+  nbt::app::log_info("mdeck-gauges car-data %s (10 Hz thread)",
     car_ok?"ready":"unavailable");
   while(g_run){
     uint64_t t=nbt::app::monotonic_ms();
     if(car_ok) poll_car_data(car,t);
     uint64_t el=nbt::app::monotonic_ms()-t;
-    if(el<50) usleep((useconds_t)(50-el)*1000); }
+    if(el<100) usleep((useconds_t)(100-el)*1000); }
   return NULL; }
 
 static void* poll_thread(void*){
@@ -442,8 +442,8 @@ static void* poll_thread(void*){
     uint64_t elapsed=nbt::app::monotonic_ms()-t;
     stat_cycles++; stat_cycle_ms+=elapsed;
     if(elapsed>stat_max_ms) stat_max_ms=elapsed;
-    if(t-stat_at>=5000&&stat_cycles>0){ stat_at=t;
-      nbt::app::log_info("poll: %d cycles/5s avg %llums max %llums "
+    if(t-stat_at>=30000&&stat_cycles>0){ stat_at=t;
+      nbt::app::log_info("poll: %d cycles/30s avg %llums max %llums "
         "diag %d req avg %llums multi %d/%d page %d "
         "cd-rpm-changes %d",
         stat_cycles,(unsigned long long)(stat_cycle_ms/stat_cycles),
@@ -458,7 +458,7 @@ static void* poll_thread(void*){
       usleep(500000);  // both DMEs silent: back off, don't hammer
     else if(g_menu_open_poll)
       usleep(800000);  // settings page: presence pace only
-    else if(elapsed<80) usleep((useconds_t)(80-elapsed)*1000); }
+    else if(elapsed<150) usleep((useconds_t)(150-elapsed)*1000); }
   diag.cancel(); return NULL; }
 static const char* kVS="attribute vec2 p;varying vec2 v;void main(){v=p*0.5+0.5;gl_Position=vec4(p,0.,1.);}";
 static const char* kFS="precision mediump float;varying vec2 v;uniform sampler2D t;"
@@ -511,6 +511,7 @@ int main(int argc,char**argv){
   if(!sim && lc.is_user_mode()){
     have_th=pthread_create(&th,NULL,poll_thread,NULL)==0;
     have_cd=pthread_create(&cdth,NULL,car_data_thread,NULL)==0; }
+  nbt::app::Lifecycle::Beat* beat=new nbt::app::Lifecycle::Beat(lc); // GL setup heartbeat
   GLuint prog=glCreateProgram();
   glAttachShader(prog,shader(GL_VERTEX_SHADER,kVS));
   glAttachShader(prog,shader(GL_FRAGMENT_SHADER,kFS));
@@ -521,6 +522,8 @@ int main(int argc,char**argv){
   /* 1440x540 is NPOT: GLES2 requires clamp-to-edge or texture is incomplete (black) */
   glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
   glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+  glTexImage2D(GL_TEXTURE_2D,0,GL_RGB,1440,540,0,GL_RGB,GL_UNSIGNED_BYTE,NULL); // alloc once
+  delete beat; beat=NULL;
   static FB fb; g_lc=&lc;
   nbt::controller::Input ctrl; nbt::touch::Pointer touch;
   nbt::app::log_info("input fds controller=%d touch=%d caps=%s",lc.controller_fd(),lc.touch_fd(),lc.bridge_caps());
@@ -537,7 +540,7 @@ int main(int argc,char**argv){
   uint64_t frame_ms_sum=0;
   while(!lc.stopping()){
     uint64_t frame_start=nbt::app::monotonic_ms();
-    uint64_t now=frame_start;
+    uint64_t now=frame_start; lc.tick(now,NULL,NULL); // heartbeat before swap
     nbt::app::HostEvent ev; while(video.poll_event(&ev)){
       if(ev.type==nbt::app::HostEvent::kClose) exit_app("host close");
       if(ev.type==nbt::app::HostEvent::kKeyDown && (ev.key=='o'||ev.key=='O')){
@@ -561,7 +564,7 @@ int main(int argc,char**argv){
                        g_press_x,g_press_y,
                        g_focus.active?g_focus.sel:-1); }
     glViewport(0,0,video.window_width(),video.window_height());
-    glTexImage2D(GL_TEXTURE_2D,0,GL_RGB,FB::W,FB::H,0,GL_RGB,GL_UNSIGNED_BYTE,fb.px);
+    glTexSubImage2D(GL_TEXTURE_2D,0,0,0,FB::W,FB::H,GL_RGB,GL_UNSIGNED_BYTE,fb.px);
     float quad[]={-1,-1,1,-1,-1,1,1,1};
     GLint loc=glGetAttribLocation(prog,"p");
     glEnableVertexAttribArray(loc); glVertexAttribPointer(loc,2,GL_FLOAT,GL_FALSE,0,quad);
@@ -578,22 +581,22 @@ int main(int argc,char**argv){
       int n=live_apply_diff(g_live_prev,cur);
       nbt::app::log_info("live-settings changed: %d key(s) applied live",n);
       g_live_prev=cur; live_baseline_save(cur); }
-    // 60 fps deadline pacing: sleep only the frame remainder.
+    // 30 fps cap pacing: sleep only the frame remainder.
     // (Was a fixed 40 ms sleep AFTER rendering: period was
     // render+40 ms, ~10-15 fps on the head unit -- choppy dials.)
     { uint64_t el=nbt::app::monotonic_ms()-frame_start;
       frame_count++; frame_ms_sum+=el;
-      if(frame_start-frame_stat_at>=5000&&frame_count>0){
-        nbt::app::log_info("frame: %d frames/5s avg %llums (60fps target)",
+      if(frame_start-frame_stat_at>=30000&&frame_count>0){
+        nbt::app::log_info("frame: %d frames/30s avg %llums (30fps cap)",
           frame_count,(unsigned long long)(frame_ms_sum/frame_count));
         frame_stat_at=frame_start; frame_count=0; frame_ms_sum=0; }
-      if(el<16) usleep((useconds_t)(16-el)*1000); } }
+      if(el<33) usleep((useconds_t)(33-el)*1000); } } // 30fps cap
   g_run=false;
   if(have_th){  // poll thread may sit in a diag read for seconds:
     // keep the heartbeat up so the manager does not kill shutdown
     // (silent 3 s = stopped). Beat exists in SDK lifecycle.hpp and
     // only beats after send_ready(), which has happened by here.
     nbt::app::Lifecycle::Beat beat(lc);
-    pthread_join(th,NULL);
-    if(have_cd) pthread_join(cdth,NULL); }
+    pthread_join(th,NULL); }
+  if(have_cd){ nbt::app::Lifecycle::Beat beat(lc); pthread_join(cdth,NULL); }
   video.shutdown(); lc.close_fds(); return 0; }
