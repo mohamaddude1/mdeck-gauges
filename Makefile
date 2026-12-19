@@ -37,13 +37,13 @@ icon:
 build/obj/%.o: src/%.cpp src/*.hpp
 	mkdir -p build/obj
 	$(NBT_QNX_CXX) $(NBT_QNX_CXXFLAGS) $(NBT_QNX_SDK_INC) $(NBT_SDK_INC) -O2 -std=c++11 -Isrc -Iglinc -c $< -o $@
-# Only libnbt-sdk + mixer: this app uses neither the UI kit nor the GLES2
+# libnbt-frontend (SaveWriter) + libnbt-sdk + mixer: this app uses neither the UI kit nor the GLES2
 # shim. glinc/ carries a minimal gl2.h, so the SDK libraries are built
 # with that include path instead of the Khronos registry submodules.
-SDK_QNX_LIBS := build/sdk/lib/libnbt-audio-mixer-qnx.a build/sdk/lib/libnbt-sdk-qnx.a
+SDK_QNX_LIBS := build/sdk/lib/libnbt-frontend-qnx.a build/sdk/lib/libnbt-audio-mixer-qnx.a build/sdk/lib/libnbt-sdk-qnx.a
 $(SDK_QNX_LIBS):
 	@test -f "$(NBT_SDK_DIR)/nbt-sdk.mk" || { echo "No NBTFoundry SDK at $(NBT_SDK_DIR): clone it as ../sdk (see release/sdk.ref) or set NBT_SDK_DIR"; exit 1; }
-	$(MAKE) --no-print-directory -C $(NBT_SDK_DIR) BUILD_DIR=$(NBT_SDK_BUILD_DIR) NBT_TOOLCHAIN=$(NBT_TOOLCHAIN) NBT_QNX_SDK_INC="-I$(abspath $(NBT_SDK_DIR))/include -I$(abspath glinc) -I$(abspath $(NBT_SDK_DIR))/third_party/EGL-Registry/api -DEGL_NO_PLATFORM_SPECIFIC_TYPES" $(abspath $@)
+	$(MAKE) --no-print-directory -C $(NBT_SDK_DIR) BUILD_DIR=$(NBT_SDK_BUILD_DIR) NBT_TOOLCHAIN=$(NBT_TOOLCHAIN) NBT_QNX_SDK_INC="-I$(abspath $(NBT_SDK_DIR))/include -I$(abspath $(NBT_SDK_DIR))/third_party/EGL-Registry/api -I$(abspath $(NBT_SDK_DIR))/third_party/OpenGL-Registry/api -DEGL_NO_PLATFORM_SPECIFIC_TYPES" $(abspath $@)
 qnx: build/mdeck-gauges-qnx
 build/mdeck-gauges-qnx: build/obj/main.o $(SDK_QNX_LIBS)
 	$(call nbt_qnx_link,$@,build/obj/main.o $(SDK_QNX_LIBS),$(NBT_SDK_QNX_LDLIBS))

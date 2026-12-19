@@ -120,9 +120,10 @@ int main(){
     Settings keep; CK(!settings_parse("garbage\n", &keep)&&keep==Settings());
     CK(settings_parse("pressure=bar\nunknown=x\ndelta_pct=4\n",&keep));
     CK(keep.pressure_bar&&keep.delta_pct==4&&!keep.temp_f);
-    // File persistence round-trip (atomic tmp+rename).
+    // File load round-trip (persistence is SDK SaveWriter in main).
     const char*path="/tmp/mdeck-gauges-settings-test.txt";
-    CK(settings_save_file(path,want));
+    { FILE*f=fopen(path,"w"); CK(f!=NULL);
+      if(f){ fputs(buf,f); CK(fclose(f)==0); } }
     Settings loaded; CK(settings_load_file(path,&loaded)&&loaded==want);
     CK(!settings_load_file("/tmp/mdeck-gauges-no-such-file.txt",&loaded));
     remove(path); }

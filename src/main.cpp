@@ -9,6 +9,7 @@
 #include "nbt/app/lifecycle.hpp"
 #include "nbt/app/log.hpp"
 #include "nbt/app/video.hpp"
+#include "nbt/frontend/save_file.hpp"
 #include "nbt/controller/input.hpp"
 #include "nbt/touch/input.hpp"
 #include <GLES2/gl2.h>
@@ -16,7 +17,7 @@
 #include <string.h>
 #include <unistd.h>
 using namespace mdeck;
-static const char* kVersion="0.8.14";
+static const char* kVersion="0.8.16";
 static State g_state; static pthread_mutex_t g_mu=PTHREAD_MUTEX_INITIALIZER;
 static volatile bool g_run=true;
 static volatile int g_page=0;  // main writes, diag poll thread reads
@@ -27,14 +28,29 @@ static volatile int g_dme_mode=kDmeAuto;  // poll-thread mirror
 static MenuState g_menu; static Peaks g_peaks;
 static char g_set_path[512]="";
 static nbt::app::Lifecycle* g_lc=NULL;
+// Persist off the main thread (SDK frontend::SaveWriter: synced
+// .next + rename on its own thread; syncing on the main loop can
+// stall render/heartbeat for seconds -- same fix as Shift).
+// Saved/failed log fires when the writer drains on the main loop.
+static nbt::frontend::SaveWriter g_writer;
+static bool g_save_pending=false;
+static char g_save_note[192]="";
 static void persist_settings(){ g_dme_mode=g_set.dme_mode;
   if(!g_set_path[0]){ nbt::app::log_info("settings: no data dir, not saved"); return; }
-  bool ok=settings_save_file(g_set_path,g_set);
-  nbt::app::log_info("settings %s: pressure=%s temp=%s speed=%s start=%d custom=%d,%d,%d delta=%d margin=%d",
-    ok?"saved":"SAVE FAILED",g_set.pressure_bar?"bar":"psi",
-    g_set.temp_f?"F":"C",g_set.speed_mph?"mph":"kmh",g_set.start_page+1,
+  char buf[256]; int n=settings_serialize(g_set,buf,sizeof buf);
+  if(n<=0||n>=(int)sizeof buf||!g_writer.submit(g_set_path,buf,(size_t)n)){
+    nbt::app::log_info("settings SAVE FAILED: writer refused submit"); return; }
+  g_save_pending=true;
+  snprintf(g_save_note,sizeof g_save_note,
+    "settings saved: pressure=%s temp=%s speed=%s start=%d custom=%d,%d,%d delta=%d margin=%d",
+    g_set.pressure_bar?"bar":"psi",g_set.temp_f?"F":"C",
+    g_set.speed_mph?"mph":"kmh",g_set.start_page+1,
     g_set.custom[0],g_set.custom[1],g_set.custom[2],
     g_set.delta_pct,g_set.warn_margin); }
+static void save_poll(){
+  if(!g_save_pending||g_writer.busy()) return;
+  bool ok=g_writer.finish(NULL,NULL); g_save_pending=false;
+  nbt::app::log_info("%s",ok?g_save_note:"settings SAVE FAILED"); }
 static void after_menu_action(MenuAction a){
   // Live edit previews (kMenuChanged) are not persisted, so Back can
   // still cancel them; save/reset/close persist atomically.
@@ -80,13 +96,10 @@ static bool live_baseline_load(LiveSnap*out){
   return any; }
 static void live_baseline_save(const LiveSnap&snap){
   if(!g_live_path[0]) return;
-  char tmp[544]; snprintf(tmp,sizeof tmp,"%s.tmp",g_live_path);
-  FILE*f=fopen(tmp,"w"); if(!f) return;
+  char buf[1024]; int n=0;
   for(int i=0;i<kLiveKeyCount;i++) if(snap.present[i])
-    fprintf(f,"%s=%s\n",kLiveKeys[i],snap.value[i]);
-  bool ok=fclose(f)==0;
-  if(ok&&rename(tmp,g_live_path)!=0) ok=false;
-  if(!ok) remove(tmp); }
+    n+=snprintf(buf+n,sizeof buf-(size_t)n,"%s=%s\n",kLiveKeys[i],snap.value[i]);
+  if(n>0&&g_writer.submit(g_live_path,buf,(size_t)n)) g_save_pending=true; }
 // Apply only changed keys; returns how many applied. A changed
 // Legacy start_page key also moves the screen (mapper compat).
 static int live_apply_diff(const LiveSnap&prev,const LiveSnap&cur){
@@ -510,7 +523,9 @@ int main(int argc,char**argv){
   pthread_t cdth; bool have_cd=false;
   if(!sim && lc.is_user_mode()){
     have_th=pthread_create(&th,NULL,poll_thread,NULL)==0;
-    have_cd=pthread_create(&cdth,NULL,car_data_thread,NULL)==0; }
+    have_cd=pthread_create(&cdth,NULL,car_data_thread,NULL)==0;
+    if(!have_th) nbt::app::log_info("WARNING diag poll thread failed to start");
+    if(!have_cd) nbt::app::log_info("WARNING car-data thread failed to start"); }
   nbt::app::Lifecycle::Beat* beat=new nbt::app::Lifecycle::Beat(lc); // GL setup heartbeat
   GLuint prog=glCreateProgram();
   glAttachShader(prog,shader(GL_VERTEX_SHADER,kVS));
@@ -540,7 +555,7 @@ int main(int argc,char**argv){
   uint64_t frame_ms_sum=0;
   while(!lc.stopping()){
     uint64_t frame_start=nbt::app::monotonic_ms();
-    uint64_t now=frame_start; lc.tick(now,NULL,NULL); // heartbeat before swap
+    uint64_t now=frame_start; lc.tick(now,NULL,NULL); save_poll(); // heartbeat before swap
     nbt::app::HostEvent ev; while(video.poll_event(&ev)){
       if(ev.type==nbt::app::HostEvent::kClose) exit_app("host close");
       if(ev.type==nbt::app::HostEvent::kKeyDown && (ev.key=='o'||ev.key=='O')){
@@ -599,4 +614,7 @@ int main(int argc,char**argv){
     nbt::app::Lifecycle::Beat beat(lc);
     pthread_join(th,NULL); }
   if(have_cd){ nbt::app::Lifecycle::Beat beat(lc); pthread_join(cdth,NULL); }
+  { nbt::app::Lifecycle::Beat beat(lc);
+    if(g_save_pending) nbt::app::log_info("settings: final write %s",
+      g_writer.finish(NULL,NULL)?"saved":"FAILED"); }
   video.shutdown(); lc.close_fds(); return 0; }

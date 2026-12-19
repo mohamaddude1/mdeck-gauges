@@ -46,6 +46,7 @@ inline int next_page(const Settings&,int page,int dir){
 // Wheel on the main screen: one page per detent (a coalesced multi-
 // detent event must not collapse to a single step), wrapping both ways.
 inline int wheel_page(const Settings&,int page,int detents){
+  if(detents>24)detents=24; if(detents<-24)detents=-24;  // wire-safe
   return ((page+detents)%3+3)%3; }
 // ---- persistence: one key=value per line, versioned header ----
 inline int settings_serialize(const Settings&s,char*out,size_t n){
@@ -64,11 +65,13 @@ inline bool settings_parse(const char*text,Settings*out){
   while(*p){ const char*e=strchr(p,'\n'); size_t len=e?(size_t)(e-p):strlen(p);
     char line[64]; if(len>=sizeof line)len=sizeof line-1;
     memcpy(line,p,len); line[len]=0;
+    if(len&&line[len-1]=='\r')line[len-1]=0;  // tolerate CRLF edits
     char*eq=strchr(line,'=');
     if(eq){ *eq=0; const char*v=eq+1; bool known=true;
       // Strict values: a corrupt line is ignored, never coerced to a
       // default unit/page the user did not choose.
       char*end=NULL; long num=strtol(v,&end,10);
+      if(num<-1000000)num=-1000000; if(num>1000000)num=1000000;
       bool isnum=end!=v&&*end==0;
       if(!strcmp(line,"pressure")&&(!strcmp(v,"bar")||!strcmp(v,"psi")))
         s.pressure_bar=!strcmp(v,"bar");
@@ -93,16 +96,6 @@ inline bool settings_parse(const char*text,Settings*out){
     if(!e)break; p=e+1; }
   if(!any)return false;
   settings_sanitize(s); *out=s; return true; }
-inline bool settings_save_file(const char*path,const Settings&s){
-  if(!path||!path[0])return false;
-  char tmp[512]; snprintf(tmp,sizeof tmp,"%s.tmp",path);
-  FILE*f=fopen(tmp,"w"); if(!f)return false;
-  char buf[256]; int n=settings_serialize(s,buf,sizeof buf);
-  bool ok=n>0&&(int)fwrite(buf,1,(size_t)n,f)==n;
-  if(fclose(f)!=0)ok=false;
-  if(ok&&rename(tmp,path)!=0)ok=false;
-  if(!ok)remove(tmp);
-  return ok; }
 inline bool settings_load_file(const char*path,Settings*out){
   if(!path||!path[0]||!out)return false;
   FILE*f=fopen(path,"r"); if(!f)return false;
@@ -229,6 +222,7 @@ inline void menu_open(MenuState&m){
 // away disarms a PUSH confirmation and clears the toast.
 inline MenuAction menu_scroll(MenuState&m,Settings&s,int detents){
   if(!m.open||detents==0)return kMenuNone;
+  if(detents>24)detents=24; if(detents<-24)detents=-24;  // wire-safe
   m.confirm_row=-1; m.toast=0;
   if(m.editing){ menu_adjust(s,m.sel,detents); return kMenuChanged; }
   m.sel=((m.sel+detents)%kMenuRows+kMenuRows)%kMenuRows;
@@ -462,7 +456,7 @@ inline void gauges_status_text(char*out,size_t n,const State&s,int page,
                                uint64_t now_ms){
   float rpm=0; bool from_cd=false;
   int pg=page_position(Settings(),page)+1;
-  if(effective_rpm(s,now_ms,&rpm,&from_cd))
+  if(effective_rpm(s,now_ms,&rpm,&from_cd)&&rpm==rpm)
     snprintf(out,n,"Gauges %drpm%s page%d",(int)(rpm+0.5f),
              from_cd?" cd":"",pg);
   else if(s.diag_ok||s.car_data_ok)
@@ -476,7 +470,7 @@ inline void gauges_status_text(char*out,size_t n,const State&s,int page,
 // value"). Pages: 0 Engine boost/oil-temp/coolant (twin), 1
 // Drivetrain intake (twin) + oil-press (DME1 single sensor) + trans
 // (EGS extra), 2 Fuelling lambda/rail (twin) + voltage (BDC extra).
-// Header gear/speed/RPM are car-data on their own 20 Hz thread.
+// Header gear/speed/RPM are car-data on their own 10 Hz thread.
 // kind: 0 boost 1 oiltemp 2 coolant 3 intake 4 oilpress 5 rail
 //       6 lambda 7 baro-cache 8 rpm-4000 (fallback/presence, 1/16)
 struct PageDid { uint16_t did; int ci; int kind; };
@@ -532,6 +526,7 @@ inline void focus_open(PageFocus&f,int page){
   f.active=true; f.sel=((page%3)+3)%3; }
 inline void focus_move(PageFocus&f,int detents){
   if(!f.active) return;
+  if(detents>24)detents=24; if(detents<-24)detents=-24;
   int s=f.sel+detents;
   if(s<0)s=0; if(s>=kFocusItems)s=kFocusItems-1;  // clamp, tab-bar style
   f.sel=s; }

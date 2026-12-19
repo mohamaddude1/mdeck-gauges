@@ -275,7 +275,7 @@ inline bool effective_rpm(const State&s,uint64_t now_ms,float*out,bool*from_cd){
   if(fresh(s.cd_rpm,now_ms)){ *out=s.cd_rpm.value;
     if(from_cd)*from_cd=true; return true; }
   if(from_cd)*from_cd=false; return false; }
-// Fast RPM for the header: car-data (20 Hz thread) younger than
+// Fast RPM for the header: car-data (10 Hz thread) younger than
 // 500 ms beats diag RPM (refreshed 1-in-16 cycles as fallback).
 inline bool effective_rpm_fast(const State&s,uint64_t now_ms,float*out,
                                bool*from_cd){

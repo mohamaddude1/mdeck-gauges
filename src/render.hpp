@@ -64,7 +64,7 @@ inline void span(FB&f,int y,int x0,int x1,Col c,float a){
       q[0]=(uint8_t)(q[0]*ia+c.r*a); q[1]=(uint8_t)(q[1]*ia+c.g*a);
       q[2]=(uint8_t)(q[2]*ia+c.b*a); } } }
 inline void disc(FB&f,float cx,float cy,float rad,Col c,float a=1){
-  if(!(rad>0)||rad>400||!(cx==cx)||!(cy==cy)) return;  // geometry guard
+  if(!(rad>0)||rad>400||!(fabsf(cx)<4000)||!(fabsf(cy)<4000)) return;
   for(int y=(int)(cy-rad-1);y<=cy+rad+1;y++){
     float dy=y-cy; if(dy>rad+0.5f||dy<-rad-0.5f) continue;
     float half=sqrtf((rad+0.5f)*(rad+0.5f)-dy*dy);
@@ -82,7 +82,7 @@ inline void disc(FB&f,float cx,float cy,float rad,Col c,float a=1){
       float d=sqrtf((x-cx)*(x-cx)+dy*dy);
       f.blend(x,y,(rad-d+0.5f)*a,c.r,c.g,c.b); } } }
 inline void ring(FB&f,float cx,float cy,float rad,float w,Col c,float a=1){
-  if(!(rad>0)||rad>400||!(cx==cx)||!(cy==cy)) return;
+  if(!(rad>0)||rad>400||!(fabsf(cx)<4000)||!(fabsf(cy)<4000)) return;
   float ro=rad+w/2, ri=rad-w/2;
   for(int y=(int)(cy-ro-1);y<=cy+ro+1;y++){
     float dy=y-cy; if(dy>ro+0.5f||dy<-ro-0.5f) continue;
@@ -119,12 +119,14 @@ inline void arc(FB&f,float cx,float cy,float rad,float w,float a0,float a1,
                 Col c,float alpha=1){
   if(!(rad>0)||rad>400||!(a0==a0)||!(a1==a1)) return;
   float stp=w*0.35f; if(stp<1.5f)stp=1.5f;
-  int steps=(int)(fabsf(a1-a0)*rad/stp)+8; if(steps>2000)steps=2000;
+  float sweep=fabsf(a1-a0)*rad/stp; if(!(sweep<2000))sweep=2000;
+  int steps=(int)sweep+8;
   for(int i=0;i<=steps;i++){ float a=a0+(a1-a0)*i/steps;
     disc(f,cx+rad*cosf(a),cy+rad*sinf(a),w/2,c,alpha); } }
 inline void line(FB&f,float x0,float y0,float x1,float y1,float w,Col c,
                  float a=1){
   float len=sqrtf((x1-x0)*(x1-x0)+(y1-y0)*(y1-y0));
+  if(!(len==len)||len>4000) return;  // NaN/huge geometry guard
   float stp=w*0.35f; if(stp<0.8f)stp=0.8f; int s=(int)(len/stp)+1;
   for(int i=0;i<=s;i++)
     disc(f,x0+(x1-x0)*i/s,y0+(y1-y0)*i/s,w/2,c,a); }
@@ -133,10 +135,18 @@ inline void rect(FB&f,int x,int y,int w,int h,Col c,float a=1){
 // Rounded rect, scanline spans. Two-colour form lerps top->bottom.
 inline void rrect(FB&f,float x,float y,float w,float h,float r,
                   Col c0,Col c1,float a=1){
-  for(int j=(int)y;j<y+h;j++){
+  if(!(w>0)||w>4000||!(h>0)||h>4000||!(fabsf(x)<4000)||
+     !(fabsf(y)<4000)||!(r>=0)) return;  // NaN/huge guard
+  if(r>w/2)r=w/2; if(r>h/2)r=h/2;
+  for(int j=(int)floorf(y);j<y+h;j++){
     float inset=0, cy=j+0.5f;
-    if(cy<y+r){ float dy=y+r-cy; inset=r-sqrtf(r*r-dy*dy); }
-    else if(cy>y+h-r){ float dy=cy-(y+h-r); inset=r-sqrtf(r*r-dy*dy); }
+    // dy can exceed r on the first truncated row: clamp, or
+    // sqrt(negative) -> NaN inset -> UB int cast (UBSan caught this
+    // in the community Shift header mark, every frame).
+    if(cy<y+r){ float dy=y+r-cy; if(dy>r)dy=r;
+      inset=r-sqrtf(r*r-dy*dy); }
+    else if(cy>y+h-r){ float dy=cy-(y+h-r); if(dy>r)dy=r;
+      inset=r-sqrtf(r*r-dy*dy); }
     Col c=lerp_col(c0,c1,h>1?(j-y)/(h-1):0);
     span(f,j,(int)(x+inset),(int)ceilf(x+w-inset)-1,c,a); } }
 inline void rrect(FB&f,float x,float y,float w,float h,float r,Col c,
@@ -144,10 +154,15 @@ inline void rrect(FB&f,float x,float y,float w,float h,float r,Col c,
 // Rounded-rect outline (for the shift flash frame).
 inline void rrect_stroke(FB&f,float x,float y,float w,float h,float r,
                          float sw,Col c,float a=1){
-  for(int j=(int)y;j<y+h;j++){
+  if(!(w>0)||w>4000||!(h>0)||h>4000||!(fabsf(x)<4000)||
+     !(fabsf(y)<4000)||!(r>=0)) return;  // NaN/huge guard
+  if(r>w/2)r=w/2; if(r>h/2)r=h/2;
+  for(int j=(int)floorf(y);j<y+h;j++){
     float cy=j+0.5f, inset=0;
-    if(cy<y+r){ float dy=y+r-cy; inset=r-sqrtf(r*r-dy*dy); }
-    else if(cy>y+h-r){ float dy=cy-(y+h-r); inset=r-sqrtf(r*r-dy*dy); }
+    if(cy<y+r){ float dy=y+r-cy; if(dy>r)dy=r;
+      inset=r-sqrtf(r*r-dy*dy); }
+    else if(cy>y+h-r){ float dy=cy-(y+h-r); if(dy>r)dy=r;
+      inset=r-sqrtf(r*r-dy*dy); }
     bool band=(cy<y+sw||cy>y+h-sw);
     for(int i=(int)(x+inset);i<x+w-inset;i++)
       if(band||i<x+inset+sw||i>=x+w-inset-sw) f.blend(i,j,a,c.r,c.g,c.b); } }
@@ -182,6 +197,7 @@ inline float text_w(const char*s,int size,float tracking=0){
   return n?w+tracking*(n-1):0; }
 inline void text(FB&f,float x,float y,const char*s,int size,Col c,
                  float tracking=0,float alpha=1){
+  if(!s||!(fabsf(x)<4000)||!(fabsf(y)<4000)) return;
   const FontSet&fs=font_for(size);
   const Glyph*cap=glyph_for(fs,'H'); if(!cap)cap=glyph_for(fs,'0');
   float pen_y=y-(cap?cap->dy:0), pen_x=x;
