@@ -1,6 +1,6 @@
 # MDeck Gauges 0.8.16
 
-> Status 2026-12-19: 0.8.14 is the catalogue beta (merged/released via NBTFoundry community-apps PR #24, crash fix car-tested). 0.8.16 (audit fixes + SaveWriter off-main-thread saves) is not yet car-tested as packaged; catalogue pin updates only after car test.
+> Status 2026-12-19: 0.8.14 is the catalogue beta (merged/released via NBTFoundry community-apps PR #24, crash fix car-tested). 0.8.16 (audit fixes + SaveWriter off-main-thread saves) was car-tested 2026-12-19 on the F90 (all worked).
 
 Live, read-only twin-dial gauges for NBT EVO (QNX 6.5, ARMv7) head
 units, built on the NBTFoundry SDK. A native QNX program (diagnostic
@@ -78,7 +78,7 @@ unit is unconfirmed. Car-data temperature/RPM values are a single
 pair and are never copied into either bank.
 
 Gauges 0.8.14 was car-tested proven on the F90 (2026-12-19);
-0.8.15 adds audit/polish fixes and is not yet car-tested as packaged.
+0.8.15 added audit/polish fixes; superseded by car-tested 0.8.16.
 See `release/notes/0.8.15.md`.
 
 ## Capabilities (release/package.args)
